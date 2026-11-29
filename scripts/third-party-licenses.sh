@@ -9,4 +9,6 @@ cd "$(dirname "$0")/.."
 out=website/docs/third-party.md
 cargo about generate --workspace scripts/about.hbs -o "$out"
 (cd apps/desktop && corepack pnpm licenses list --prod --json) | node scripts/npm-licenses.mjs >> "$out"
+# Binaries shipped outside Cargo and pnpm (Microsoft Coreutils on Windows).
+cat scripts/third-party-extra.md >> "$out"
 echo "wrote $out"

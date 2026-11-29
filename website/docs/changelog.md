@@ -26,10 +26,11 @@
   or save it to a file. Nothing is sent automatically.
 
 - **Unix commands in Windows terminals.** *Settings → Terminal → Unix
-  commands in PowerShell and cmd* adds the commands of an installed
-  Microsoft Coreutils, Git for Windows or MSYS2 (`ls`, `grep`, `cat`…) to
-  Termalith's local PowerShell and cmd terminals, without changing the
-  system PATH.
+  commands in PowerShell and cmd* gives Termalith's local PowerShell and
+  cmd terminals about 75 Unix commands (`ls`, `grep`, `cat`…) from the
+  Microsoft Coreutils now included in the Windows installers (MIT), or from
+  an installed Microsoft Coreutils, Git for Windows or MSYS2, without
+  changing the system PATH.
 
 ## 0.6.1 (2026-11-26)
 

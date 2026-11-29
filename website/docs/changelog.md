@@ -6,6 +6,10 @@
   sets how often idle SSH connections send a keepalive (15 s to 5
   minutes, or off; 30 s as before).
 
+- **Database backup before updates.** When a new version changes the
+  database's layout, the old database is first copied next to it
+  (`termalith.db.v<N>.bak`, the newest three are kept).
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

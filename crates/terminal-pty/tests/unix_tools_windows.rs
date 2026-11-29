@@ -7,20 +7,14 @@
 use std::process::Command;
 
 use terminal_pty::ShellSpec;
-use terminal_pty::unix_tools::{find_installed, with_unix_tools};
+use terminal_pty::unix_tools::{
+    UnixTools, find_installed, list_commands, prepare_built_in, with_unix_tools,
+};
 
-#[test]
-fn installed_unix_tools_run_in_cmd() {
-    let Some(tools) = find_installed() else {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "CI runners have Git for Windows; nothing was found"
-        );
-        eprintln!("no Unix tools installed; skipped");
-        return;
-    };
-    eprintln!("found {} in {}", tools.name(), tools.dir.display());
-    let spec = with_unix_tools(ShellSpec::new("cmd.exe"), &tools);
+/// Runs `ls --version`, `wc -w` and Windows' `ver` from cmd with the PATH a
+/// Termalith terminal gets for `tools`.
+fn commands_run(tools: &UnixTools) {
+    let spec = with_unix_tools(ShellSpec::new("cmd.exe"), tools);
     let path = spec
         .env
         .iter()
@@ -43,11 +37,40 @@ fn installed_unix_tools_run_in_cmd() {
         text.lines().any(|l| l.trim() == "2"),
         "wc -w output in {text}"
     );
-    // Windows' own commands still work.
     let ver = Command::new("cmd.exe")
         .args(["/d", "/c", "ver"])
         .env("PATH", &path)
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&ver.stdout).contains("Windows"));
+}
+
+/// TERMALITH_TEST_COREUTILS: a downloaded coreutils.exe (CI, pinned).
+#[test]
+fn built_in_coreutils_is_linked_and_runs() {
+    let Some(exe) = std::env::var_os("TERMALITH_TEST_COREUTILS") else {
+        eprintln!("TERMALITH_TEST_COREUTILS not set; skipped");
+        return;
+    };
+    let dest = std::env::temp_dir().join(format!("termalith-cu-{}", std::process::id()));
+    let tools = prepare_built_in(std::path::Path::new(&exe), &dest, list_commands).unwrap();
+    let links = std::fs::read_dir(&tools.dir).unwrap().count();
+    eprintln!("{links} command links in {}", tools.dir.display());
+    assert!(links > 50, "only {links} links");
+    commands_run(&tools);
+    let _ = std::fs::remove_dir_all(&dest);
+}
+
+#[test]
+fn installed_unix_tools_run_in_cmd() {
+    let Some(tools) = find_installed() else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI runners have Git for Windows; nothing was found"
+        );
+        eprintln!("no Unix tools installed; skipped");
+        return;
+    };
+    eprintln!("found {} in {}", tools.name(), tools.dir.display());
+    commands_run(&tools);
 }

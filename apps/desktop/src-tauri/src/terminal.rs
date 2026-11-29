@@ -104,6 +104,7 @@ pub async fn terminal_shells() -> Result<Vec<ShellChoice>, IpcError> {
 /// frontend can pick a shell but never supply a program or arguments.
 #[tauri::command]
 pub async fn terminal_open(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     cols: u16,
     rows: u16,
@@ -113,7 +114,7 @@ pub async fn terminal_open(
 ) -> Result<u64, IpcError> {
     let size = TerminalSize::new(cols, rows)?;
     let hub = state.hub.clone();
-    let unix_tools = wants_unix_tools(&state);
+    let unix_tools = wants_unix_tools(&state).then(|| built_in_paths(&app));
     let (handles, sink) = logged_sink(on_output, on_exit);
     let id = tauri::async_runtime::spawn_blocking(move || -> Result<u64, IpcError> {
         let shell = match shell {
@@ -139,14 +140,47 @@ fn wants_unix_tools(state: &AppState) -> bool {
         .unwrap_or(false)
 }
 
-/// PowerShell and cmd with an installed Unix tool folder on their PATH
+/// The built-in Microsoft Coreutils (Windows installers, ADR-046 step B):
+/// the shipped file, and where its usable copy and links go.
+#[derive(Clone)]
+struct BuiltInPaths {
+    exe: Option<std::path::PathBuf>,
+    dest: Option<std::path::PathBuf>,
+}
+
+fn built_in_paths(app: &tauri::AppHandle) -> BuiltInPaths {
+    use tauri::Manager;
+    let exe = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("resources").join("unix-tools").join("coreutils.exe"))
+        .filter(|p| cfg!(windows) && p.is_file());
+    let dest = crate::portable::data_root()
+        .or_else(|| app.path().app_local_data_dir().ok())
+        .map(|d| d.join("unix-tools"));
+    BuiltInPaths { exe, dest }
+}
+
+/// PowerShell and cmd with Unix commands on their PATH: an installed
+/// Microsoft Coreutils, the built-in copy, or Git for Windows / MSYS2
 /// (Windows, ADR-046); other shells and systems are unchanged.
-fn add_unix_tools(shell: terminal_pty::ShellSpec, on: bool) -> terminal_pty::ShellSpec {
+fn add_unix_tools(
+    shell: terminal_pty::ShellSpec,
+    on: Option<BuiltInPaths>,
+) -> terminal_pty::ShellSpec {
     use terminal_pty::unix_tools;
-    if !on || !unix_tools::wants_unix_tools(&shell) {
+    let Some(paths) = on else { return shell };
+    if !unix_tools::wants_unix_tools(&shell) {
         return shell;
     }
-    match unix_tools::find_installed() {
+    let built_in = || match (paths.exe, paths.dest) {
+        (Some(exe), Some(dest)) => {
+            unix_tools::prepare_built_in(&exe, &dest, unix_tools::list_commands).ok()
+        }
+        _ => None,
+    };
+    match unix_tools::choose(unix_tools::find_installed(), built_in) {
         Some(tools) => unix_tools::with_unix_tools(shell, &tools),
         None => shell,
     }
@@ -161,8 +195,18 @@ pub struct UnixToolsInfo {
 }
 
 #[tauri::command]
-pub fn unix_tools_status() -> Option<UnixToolsInfo> {
-    terminal_pty::unix_tools::find_installed().map(|t| UnixToolsInfo {
+pub fn unix_tools_status(app: tauri::AppHandle) -> Option<UnixToolsInfo> {
+    use terminal_pty::unix_tools::{UnixTools, UnixToolsKind, choose, find_installed};
+    let paths = built_in_paths(&app);
+    // Reported without preparing the built-in copy (that happens when a
+    // terminal opens).
+    let built_in = || {
+        paths.exe.map(|exe| UnixTools {
+            kind: UnixToolsKind::BuiltIn,
+            dir: exe.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+        })
+    };
+    choose(find_installed(), built_in).map(|t| UnixToolsInfo {
         name: t.name(),
         dir: t.dir.to_string_lossy().into_owned(),
     })
@@ -258,6 +302,7 @@ pub async fn terminal_close(state: State<'_, AppState>, id: u64) -> Result<(), I
 /// another shell on the same SSH connection (no new login).
 #[tauri::command]
 pub async fn terminal_split(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     source: u64,
     cols: u16,
@@ -271,7 +316,7 @@ pub async fn terminal_split(
         state.hub.open_ssh_sibling(source, size, sink).await?
     } else {
         let hub = state.hub.clone();
-        let unix_tools = wants_unix_tools(&state);
+        let unix_tools = wants_unix_tools(&state).then(|| built_in_paths(&app));
         tauri::async_runtime::spawn_blocking(move || -> Result<u64, IpcError> {
             let shell = add_unix_tools(terminal_pty::default_shell()?, unix_tools);
             Ok(hub.open_local(&shell, size, sink)?)

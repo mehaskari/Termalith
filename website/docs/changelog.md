@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **File permissions over SFTP.** The file browser shows each entry's
+  permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
+  checkboxes or a number such as `755`.
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

@@ -726,6 +726,45 @@ button.icon.starred .ic {
   font-size: 11px;
   flex: none;
 }
+.file-mode {
+  flex: none;
+  font: 11px var(--mono);
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+/* Permissions dialog */
+.perm-grid {
+  border-collapse: collapse;
+  margin: 4px 0 12px;
+}
+.perm-grid th,
+.perm-grid td {
+  padding: 6px 14px;
+  text-align: center;
+  font-weight: 500;
+}
+.perm-grid th[scope="row"] {
+  text-align: left;
+  padding-left: 0;
+}
+.perm-grid thead th {
+  color: var(--muted);
+  font-size: 12px;
+}
+.perm-octal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.perm-octal input {
+  width: 72px;
+  font-family: var(--mono);
+  text-align: center;
+}
+.perm-string {
+  color: var(--muted);
+}
 .files-empty {
   color: var(--muted);
   padding: 12px;

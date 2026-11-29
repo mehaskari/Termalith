@@ -46,6 +46,11 @@ description: Files in Termalith — the SFTP panel and file browser, FTP and FTP
 
 - **+** creates a folder; the row menu (⋯) has **Rename** and **Delete**
   (files and empty folders; there is no recursive delete, by design).
+- Over SFTP every row shows its permissions (`rwxr-xr-x`, the number on
+  hover), and **⋯ → Permissions…** changes them: read, write and run (for
+  a folder: open) for the owner, the group and everyone else, or the number
+  such as `644` or `0755`. FTP and S3 have no standard permissions, so the
+  item is not shown there.
 - Type a path into the path field, or use **↑** (or
   <kbd>Alt</kbd>+<kbd>↑</kbd>, <kbd>Backspace</kbd>) for the parent folder.
 

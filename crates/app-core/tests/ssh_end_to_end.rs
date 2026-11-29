@@ -593,6 +593,19 @@ async fn remote_files_list_and_change_a_real_server() {
         .map(|e| e.name)
         .collect();
     assert_eq!(names, ["b"]);
+    // Permissions: set, read back, and nonsense refused.
+    files.set_mode(&b, 0o750).await.unwrap();
+    let mode = |entries: Vec<protocol_ssh::RemoteEntry>| {
+        entries
+            .into_iter()
+            .find(|e| e.name == "b")
+            .and_then(|e| e.permissions)
+            .map(|m| m & 0o7777)
+    };
+    assert_eq!(mode(files.list(&dir).await.unwrap()), Some(0o750));
+    files.set_mode(&b, 0o700).await.unwrap();
+    assert_eq!(mode(files.list(&dir).await.unwrap()), Some(0o700));
+    assert!(files.set_mode(&b, 0o10000).await.is_err());
     files.delete(&b).await.unwrap();
     assert!(files.list(&dir).await.unwrap().is_empty());
 }

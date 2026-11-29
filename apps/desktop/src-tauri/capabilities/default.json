@@ -109,6 +109,7 @@
     "allow-sftp-save-text",
     "allow-sftp-mkdir",
     "allow-sftp-rename",
+    "allow-sftp-chmod",
     "allow-sftp-delete",
     "allow-known-host-forget",
     "allow-ssh-config-preview",

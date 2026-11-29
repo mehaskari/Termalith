@@ -11,6 +11,7 @@ import {
   sftpDelete,
   sftpDownload,
   sftpMkdir,
+  sftpChmod,
   sftpRename,
   sftpHome,
   sftpList,
@@ -22,10 +23,13 @@ import { Dialog } from "./Dialog";
 import { focusFirstItem, menuKeyDown } from "./menuKeys";
 import { TransferHistory } from "./TransferHistory";
 import { formatSize, joinRemote, parentRemote, percent } from "./paths";
+import { PermissionsDialog } from "./PermissionsDialog";
+import { modeOctal, modeString } from "./permissions";
 
 type FileOp =
   | { kind: "mkdir" }
   | { kind: "rename"; entry: RemoteEntry }
+  | { kind: "chmod"; entry: RemoteEntry; mode: number }
   | { kind: "delete"; entry: RemoteEntry };
 
 /** Asks for a file or folder name (validated again by the backend). */
@@ -431,11 +435,21 @@ export function FilesPanel({
               >
                 <span className="file-icon" aria-hidden="true">▸</span>
                 <span className="file-name">{e.name}</span>
+                {e.permissions != null && (
+                  <span className="file-mode" title={`Permissions ${modeOctal(e.permissions)}`}>
+                    {modeString(e.permissions)}
+                  </span>
+                )}
               </button>
             ) : (
               <div className="file-row">
                 <span className="file-icon" aria-hidden="true">{e.kind === "symlink" ? "↪" : "·"}</span>
                 <span className="file-name" title={e.name}>{e.name}</span>
+                {e.permissions != null && (
+                  <span className="file-mode" title={`Permissions ${modeOctal(e.permissions)}`}>
+                    {modeString(e.permissions)}
+                  </span>
+                )}
                 <span className="file-size">{formatSize(e.size)}</span>
                 {e.kind === "file" && (
                   <button type="button" className="icon" title={`Edit ${e.name}`} aria-label={`Edit ${e.name}`}
@@ -470,6 +484,11 @@ export function FilesPanel({
                   <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setOp({ kind: "rename", entry: e }); }}>
                     Rename…
                   </button>
+                  {e.permissions != null && (
+                    <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setOp({ kind: "chmod", entry: e, mode: e.permissions ?? 0 }); }}>
+                      Permissions…
+                    </button>
+                  )}
                   {onCompare && e.kind === "file" && path && (
                     compareBase && !(compareBase.dir === path && compareBase.name === e.name) ? (
                       <button type="button" role="menuitem" onClick={() => {
@@ -587,6 +606,15 @@ export function FilesPanel({
           onSubmit={(name) =>
             name === op.entry.name ? Promise.resolve(setOp(null)) : runOp(() => sftpRename(terminalId, path, op.entry.name, name))
           }
+        />
+      )}
+      {op?.kind === "chmod" && path && (
+        <PermissionsDialog
+          name={op.entry.name}
+          folder={op.entry.kind === "dir"}
+          mode={op.mode}
+          onCancel={() => setOp(null)}
+          onSubmit={(mode) => runOp(() => sftpChmod(terminalId, path, op.entry.name, mode))}
         />
       )}
       {op?.kind === "delete" && path && (

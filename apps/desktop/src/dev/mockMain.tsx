@@ -130,6 +130,23 @@ seed({ name: "backups bucket", host: "s3.eu-central-1.amazonaws.com", port: 443,
 seed({ name: "lab vnc", host: "192.168.1.40", port: 5900, username: "", auth: { kind: "password" }, folder: null, protocol: "vnc" });
 // Knows only diffie-hellman-group1-sha1 (ADR-043): asks about old algorithms first.
 seed({ name: "old switch", host: "10.0.0.250", port: 22, username: "admin", auth: { kind: "password" }, folder: "Network" }, true);
+// ?many=N: N more sessions in nested folders, to check large inventories.
+{
+  const many = Number(new URLSearchParams(location.search).get("many") ?? 0);
+  for (let i = 0; i < Math.min(many, 20000); i++) {
+    const site = `Site ${String(Math.floor(i / 100)).padStart(3, "0")}`;
+    const role = ["Core", "Access", "Servers", "Firewalls"][i % 4] ?? "Core";
+    seed({
+      name: `${role.toLowerCase()}-${String(i).padStart(5, "0")}`,
+      host: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`,
+      port: 22,
+      username: "admin",
+      auth: { kind: "password" },
+      folder: `Inventory/${site}/${role}`,
+      tags: i % 7 === 0 ? ["prod"] : [],
+    });
+  }
+}
 
 /** An old device refuses until old algorithms are allowed; "always" is kept on the session. */
 function legacyCheck(s: SessionRecord | undefined, legacy: unknown) {

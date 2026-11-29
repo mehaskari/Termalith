@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Faster session list with thousands of sessions.** Sorting is about 25×
+  faster, long lists appear in steps instead of all at once, typing in the
+  search box no longer waits for the list, and each row draws its action
+  buttons only when you point at it or focus it.
+
 - **This computer** in Tools lists your network interfaces and addresses
   (IPv4 and IPv6 with prefix). The LAN scan now starts with your real
   subnet instead of always guessing /24.

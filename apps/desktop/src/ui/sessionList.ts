@@ -9,6 +9,10 @@ export interface SessionGroup {
  * Case-insensitive search. Words starting with `#` must match a tag (prefix);
  * other words must appear in the name, host, user, folder or a tag.
  */
+/** Case- and accent-insensitive name order; one collator is much faster
+ * than localeCompare with options on thousands of sessions. */
+const BY_NAME = new Intl.Collator(undefined, { sensitivity: "base" });
+
 export function filterSessions(sessions: SessionRecord[], query: string): SessionRecord[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return sessions;
@@ -149,7 +153,7 @@ export function allFolderPaths(sessions: SessionRecord[], stored: string[] = [])
       parent = seen.get(p.toLowerCase()) as string;
     }
   }
-  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return [...seen.values()].sort(BY_NAME.compare);
 }
 
 /**
@@ -159,8 +163,7 @@ export function allFolderPaths(sessions: SessionRecord[], stored: string[] = [])
  */
 export function buildTree(sessions: SessionRecord[], stored: string[] = []): FolderNode {
   const root: FolderNode = { name: "", path: "", folders: [], sessions: [], total: 0 };
-  const byName = (a: { name: string }, b: { name: string }) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const byName = (a: { name: string }, b: { name: string }) => BY_NAME.compare(a.name, b.name);
   const walk = (folder: string | null | undefined, count: boolean): FolderNode => {
     let node = root;
     if (count) node.total++;

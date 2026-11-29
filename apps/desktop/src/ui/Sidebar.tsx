@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionIcon, SessionRecord } from "../terminal/api";
 import { Dialog } from "./Dialog";
 import { Icon, type LinkState, LinkLight, ProtocolBadge } from "./icons";
@@ -162,6 +162,9 @@ function FolderNameInput({
   );
 }
 
+/** Session rows added per chunk in long lists. */
+const ROW_CHUNK = 300;
+
 export function Sidebar(p: Props) {
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -175,11 +178,31 @@ export function Sidebar(p: Props) {
   useDismiss(menu !== null, menuRef, () => setMenu(null));
   const folderPaths = useMemo(() => allFolderPaths(p.sessions, p.folders), [p.sessions, p.folders]);
 
-  const searching = query.trim() !== "";
-  const filtered = useMemo(() => filterSessions(p.sessions, query), [p.sessions, query]);
+  // The box updates at once; a long list catches up in the background.
+  const deferredQuery = useDeferredValue(query);
+  const searching = deferredQuery.trim() !== "";
+  const filtered = useMemo(() => filterSessions(p.sessions, deferredQuery), [p.sessions, deferredQuery]);
+  const favorites = useMemo(() => filtered.filter((s) => s.favorite), [filtered]);
+  /** Session names by id, for "via <jump host>" without a search per row. */
+  const nameById = useMemo(() => new Map(p.sessions.map((s) => [s.id, s.name])), [p.sessions]);
+  /** The row under the pointer or with focus: only it draws its action buttons. */
+  const [activeRow, setActiveRow] = useState<string | null>(null);
+  // Long lists render in chunks, so typing and scrolling stay responsive
+  // while the rest of thousands of rows is added.
+  // The limit belongs to one list: a new search starts again at one chunk
+  // in the same render, and each later chunk waits for a painted frame.
+  const [chunks, setChunks] = useState<{ list: SessionRecord[]; limit: number }>({ list: filtered, limit: ROW_CHUNK });
+  const rowLimit = chunks.list === filtered ? chunks.limit : ROW_CHUNK;
+  const totalRows = filtered.length + favorites.length;
+  useEffect(() => {
+    if (rowLimit >= totalRows) return;
+    const frame = requestAnimationFrame(() => setChunks({ list: filtered, limit: rowLimit + ROW_CHUNK }));
+    return () => cancelAnimationFrame(frame);
+  }, [rowLimit, totalRows, filtered]);
+  /** Rows drawn so far in this render (reset below, before the tree). */
+  const drawn = { n: 0 };
   // Empty folders only make sense when not searching.
   const tree = useMemo(() => buildTree(filtered, searching ? [] : p.folders), [filtered, searching, p.folders]);
-  const favorites = useMemo(() => filtered.filter((s) => s.favorite), [filtered]);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const setOpen = (path: string, open: boolean) =>
     setCollapsed((c) => {
@@ -336,14 +359,20 @@ export function Sidebar(p: Props) {
   };
 
   const sessionRow = (s: SessionRecord, inFavorites = false) => {
+    if (drawn.n >= rowLimit) return null;
+    drawn.n++;
     const protocol = s.filesOnly ? "sftp" : s.mosh ? "mosh" : (s.protocol ?? "ssh");
-    const jump = s.jumpVia ? p.sessions.find((j) => j.id === s.jumpVia)?.name ?? "?" : null;
+    const jump = s.jumpVia ? (nameById.get(s.jumpVia) ?? "?") : null;
+    const rowKey = `${inFavorites ? "fav-" : ""}${s.id}`;
+    const active = activeRow === rowKey;
     const extras = [authLabel(s) && authLabel(s) !== protocol.toUpperCase() ? authLabel(s) : "", jump ? `via ${jump}` : "", s.forwardAgent ? "agent fwd" : "", s.x11Forward ? "X11" : ""].filter(Boolean);
     return (
       <li
-        key={`${inFavorites ? "fav-" : ""}${s.id}`}
+        key={rowKey}
         className={`session-item ${drag?.item.kind === "session" && drag.item.session.id === s.id ? "dragging" : ""}`}
         onContextMenu={(e) => openMenu(e, sessionMenu(s))}
+        onPointerEnter={() => setActiveRow(rowKey)}
+        onFocus={() => setActiveRow(rowKey)}
       >
         <button
           type="button"
@@ -384,6 +413,7 @@ export function Sidebar(p: Props) {
             ))}
           </span>
         )}
+        {active && (
         <span className="row-actions">
           <button
             type="button"
@@ -414,6 +444,7 @@ export function Sidebar(p: Props) {
             <Icon name="more" size={14} />
           </button>
         </span>
+        )}
       </li>
     );
   };

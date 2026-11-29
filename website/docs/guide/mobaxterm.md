@@ -42,7 +42,8 @@ MobaXterm or Mobatek.
 | Serial, Telnet, Mosh | Serial button, Telnet sessions, *Connect with Mosh* |
 | Network tools (ping, port scan, WoL…) | **Tools** ([Network tools](serial-telnet-tools.md#network-tools)), with LAN scan and an iperf3 bandwidth test |
 | TFTP, HTTP, FTP servers | **Tools → File servers** ([File servers](serial-telnet-tools.md#file-servers-tftp-http-ftp)) |
-| Built-in X server | *Forward X11*; on Windows Termalith starts an installed VcXsrv or Xming ([SSH](ssh.md#per-session-options)) |
+| Built-in Unix commands (Cygwin) | *Settings → Terminal → Unix commands in PowerShell and cmd* (Microsoft Coreutils, included) |
+| Built-in X server | *Forward X11*; on Windows Termalith starts its built-in yserver, or an installed VcXsrv or Xming ([SSH](ssh.md#per-session-options)) |
 | Master password | **Settings → Master password** |
 | Portable edition | `TermalithData` folder next to the app ([Portable copy](passwords-and-data.md#portable-copy)) |
 
@@ -57,9 +58,6 @@ MobaXterm or Mobatek.
 
 ## Not available (yet)
 
-- A bundled X server on Windows: install VcXsrv or Xming once and
-  Termalith starts it when a session forwards X11.
-- Built-in Unix tools on Windows (use WSL or Git Bash as the local shell).
 - A built-in NFS server (TFTP, HTTP and FTP are in
   [Tools → File servers](serial-telnet-tools.md#file-servers-tftp-http-ftp)),
   and RSH or XDMCP sessions.

@@ -67,13 +67,16 @@ offer work without asking.
   root on that server can use them too (not copy them), so enable it only
   for hosts you trust. Not applied to the jump host.
 - **Forward X11:** graphical programs on the server open windows on your
-  screen. You need a local X server: XQuartz on macOS; on Windows install
-  VcXsrv (free), Xming or X410. On Windows Termalith starts VcXsrv or Xming
-  by itself when no X server is running, with a random per-run access
-  cookie instead of turning access control off, so other computers cannot
-  draw on your screen; it stops it when Termalith quits. An X server you
-  started yourself (e.g. X410) is used as it is. The SSH server receives
-  only a random substitute cookie.
+  screen. You need a local X server: XQuartz on macOS. On Windows nothing
+  needs installing: when no X server is running, Termalith starts an
+  installed VcXsrv or Xming, or else the yserver included in the Windows
+  installers (MIT; needs Windows 11 and a graphics driver with Vulkan 1.3,
+  the keyboard layout is US). It gets a random per-run access cookie instead
+  of turning access control off, so other computers cannot draw on your
+  screen; Termalith checks that the server accepts that cookie and stops it
+  when Termalith quits. Windows Firewall may ask once whether the X server
+  may accept connections. An X server you started yourself (e.g. X410) is
+  used as it is. The SSH server receives only a random substitute cookie.
 - **Files only (SFTP, no terminal):** connecting opens the file browser
   directly.
 - **Allow old SSH algorithms:** for old switches and routers, see

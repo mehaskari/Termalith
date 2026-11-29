@@ -90,9 +90,12 @@ Windows, keep the default security layer (Negotiate or SSL/TLS). On xrdp,
 make sure it can read its certificate (`sudo adduser xrdp ssl-cert`), set
 `security_layer=tls` or `negotiate` in `/etc/xrdp/xrdp.ini` and restart it.
 
-**X11 windows do not appear.** Install and start XQuartz (macOS; log out
-and in once after installing) or VcXsrv/Xming (Windows), tick *Forward X11*
-in the session, and make sure the server allows it (`X11Forwarding yes` in
+**X11 windows do not appear.** On macOS install and start XQuartz (log out
+and in once after installing). On Windows Termalith starts its built-in
+yserver; if the message says it could not start (it needs Windows 11 and a
+Vulkan 1.3 graphics driver, which some virtual machines lack), install
+VcXsrv, which Termalith then starts instead. Tick *Forward X11* in the
+session, and make sure the server allows it (`X11Forwarding yes` in
 `sshd_config`) and has `xauth` installed.
 
 ## Devices

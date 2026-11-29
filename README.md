@@ -88,8 +88,8 @@ bundled Microsoft Coreutils.
 
 **SSH** — password, private key, ssh-agent and one-time codes; strict host
 keys; jump hosts; SOCKS5/HTTP proxy; tunnels (`-L`, `-R`, `-D`); X11 and
-agent forwarding (opt-in; on Windows an installed VcXsrv or Xming is started
-for you); automatic reconnect; Mosh; SSH key manager; old switches and
+agent forwarding (opt-in; on Windows the built-in yserver, or an installed
+VcXsrv or Xming, is started for you); automatic reconnect; Mosh; SSH key manager; old switches and
 routers (SHA-1 key exchange, CBC) after you allow it; optional server
 monitor (CPU, memory, disk, network).
 [Guide](https://mehaskari.github.io/Termalith/guide/ssh/)
@@ -129,8 +129,7 @@ keyboard navigation and screen-reader labels.
 </table>
 
 **Not yet:** code-signed installers, installing updates by itself (it tells
-you when one is out), sound and file clipboard in embedded RDP, a bundled X
-server on Windows. Coming from
+you when one is out), sound and file clipboard in embedded RDP. Coming from
 MobaXterm? See [what maps where](https://mehaskari.github.io/Termalith/guide/mobaxterm/).
 
 ## Privacy and security

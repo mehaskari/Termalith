@@ -136,6 +136,14 @@ pub fn prepare_built_in(
         fs::copy(exe, &tmp)?;
         fs::rename(&tmp, &target)?;
     }
+    // Links already made for this copy: nothing to list or link.
+    let linked = fs::read_dir(&bin).is_ok_and(|mut d| d.next().is_some());
+    if !fresh && linked {
+        return Ok(UnixTools {
+            kind: UnixToolsKind::BuiltIn,
+            dir: bin,
+        });
+    }
     fs::create_dir_all(&bin)?;
     for name in list(&target)? {
         let name = name.trim();
@@ -304,8 +312,9 @@ mod tests {
         assert!(!tools.dir.join("coreutils-manager.exe").exists());
         assert!(!tools.dir.join("[.exe").exists());
         assert!(!dest.join("evil.exe").exists());
-        // Unchanged: nothing is copied again and links stay.
-        prepare_built_in(&exe, &dest, |_| names()).unwrap();
+        // Unchanged: nothing is copied or listed again and links stay.
+        prepare_built_in(&exe, &dest, |_| panic!("listed again")).unwrap();
+        assert!(tools.dir.join("ls.exe").is_file());
         // A new version replaces the copy and the links.
         std::fs::write(&exe, b"multicall v2").unwrap();
         let again = prepare_built_in(&exe, &dest, |_| Ok(vec!["cat".to_owned()])).unwrap();

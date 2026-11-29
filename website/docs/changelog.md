@@ -16,6 +16,10 @@
   servers that are encrypted from the first byte (port 990). The
   certificate is checked and pinned as for explicit FTPS. FileZilla sites
   with implicit FTPS are now imported.
+- **Diagnostic report.** *About → Diagnostic report…* shows versions,
+  settings, session counts and recent error reports for a bug report, with
+  passwords, keys, tokens, addresses, host and user names removed; copy it
+  or save it to a file. Nothing is sent automatically.
 
 ## 0.6.1 (2026-11-26)
 

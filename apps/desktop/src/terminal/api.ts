@@ -62,6 +62,10 @@ async function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
 
 export const openLocalNetworkSettings = () => invoke<void>("open_local_network_settings");
 export const restartApp = () => invoke<void>("app_restart");
+/** The redacted diagnostic report (About → Diagnostic report). */
+export const diagnosticsReport = () => invoke<string>("diagnostics_report");
+/** Saves a fresh report to the logs folder; returns its path. */
+export const diagnosticsSave = () => invoke<string>("diagnostics_save");
 /** Whether closing the window or quitting should ask first (connections open). */
 export const setQuitGuard = (ask: boolean) => invoke<void>("app_set_quit_guard", { ask });
 /** Quits after the user agreed. */

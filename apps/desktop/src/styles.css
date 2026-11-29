@@ -3321,3 +3321,20 @@ kbd {
     width: 100%;
   }
 }
+
+/* Diagnostic report preview */
+.dialog.diagnostics-dialog {
+  width: min(720px, calc(100vw - 32px));
+}
+.diagnostics-text {
+  width: 100%;
+  height: min(420px, 55vh);
+  resize: vertical;
+  font: 12px/1.45 var(--mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  white-space: pre;
+}

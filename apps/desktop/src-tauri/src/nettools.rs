@@ -168,6 +168,12 @@ pub fn net_local_subnet() -> Option<String> {
     network_tools::local_subnet_guess()
 }
 
+/// This computer's interfaces and addresses (read locally; nothing sent).
+#[tauri::command]
+pub fn net_interfaces() -> Vec<network_tools::NetAddress> {
+    network_tools::local_addresses()
+}
+
 /// Scans an IPv4 subnet (/22 to /30) for hosts; each one that answers
 /// streams to `on_host`. Cancel with `net_probe_cancel`.
 #[tauri::command]

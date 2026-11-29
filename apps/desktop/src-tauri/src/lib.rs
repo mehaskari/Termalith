@@ -46,6 +46,15 @@ pub fn run() {
             let dropped = state.dropped.clone();
             app.manage(state);
             app.manage(quit::QuitGuard::default());
+            // The yserver shipped with the Windows installers (ADR-047).
+            if cfg!(windows) {
+                let exe = app
+                    .path()
+                    .resource_dir()
+                    .ok()
+                    .map(|d| d.join("resources").join("x-server").join("yserver.exe"));
+                app_core::xserver::LOCAL_X_SERVER.set_built_in(exe);
+            }
             // Dropped paths stay in the backend; the UI only gets tokens,
             // names and sizes, so it can never name a local file itself.
             if let Some(window) = app.get_webview_window("main") {
@@ -132,6 +141,7 @@ pub fn run() {
             nettools::net_scan_start,
             nettools::net_bandwidth_start,
             nettools::net_local_subnet,
+            nettools::net_interfaces,
             nettools::net_lan_scan_start,
             nettools::net_wake,
             ssh::ssh_open,

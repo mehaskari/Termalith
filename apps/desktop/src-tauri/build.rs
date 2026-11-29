@@ -30,6 +30,7 @@ fn main() {
             "net_scan_start",
             "net_bandwidth_start",
             "net_local_subnet",
+            "net_interfaces",
             "net_lan_scan_start",
             "net_wake",
             "ssh_open",

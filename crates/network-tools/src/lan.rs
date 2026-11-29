@@ -65,15 +65,21 @@ pub fn subnet_hosts(spec: &str) -> Result<Vec<Ipv4Addr>, ToolError> {
     Ok((network + 1..broadcast).map(Ipv4Addr::from).collect())
 }
 
-/// This computer's subnet as a /24 guess (`192.168.1.0/24`), from the
-/// address used for outgoing traffic. Sends nothing.
+/// This computer's subnet (`192.168.1.0/24`) from the address used for
+/// outgoing traffic and its interface's prefix (/24 when that does not fit
+/// the scan). Sends nothing.
 pub fn local_subnet_guess() -> Option<String> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:9").ok()?;
     match socket.local_addr().ok()?.ip() {
         IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => {
-            let o = v4.octets();
-            Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
+            // The interface's own prefix when it is known (and fits the scan).
+            let address = v4.to_string();
+            let prefix = crate::local_addresses()
+                .into_iter()
+                .find(|a| a.address == address)
+                .map_or(24, |a| a.prefix);
+            Some(crate::scan_subnet(v4, prefix))
         }
         _ => None,
     }

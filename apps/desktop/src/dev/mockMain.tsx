@@ -247,6 +247,14 @@ mockIPC(
       }
       case "net_local_subnet":
         return "192.168.1.0/24";
+      case "net_interfaces":
+        return [
+          { interface: "en0", address: "192.168.1.23", prefix: 24, ipv6: false, loopback: false, linkLocal: false },
+          { interface: "en0", address: "2001:db8:1::23", prefix: 64, ipv6: true, loopback: false, linkLocal: false },
+          { interface: "en0", address: "fe80::1c2:3ff:fe45:6789", prefix: 64, ipv6: true, loopback: false, linkLocal: true },
+          { interface: "utun3", address: "10.8.0.6", prefix: 24, ipv6: false, loopback: false, linkLocal: false },
+          { interface: "lo0", address: "127.0.0.1", prefix: 8, ipv6: false, loopback: true, linkLocal: false },
+        ];
       case "net_lan_scan_start": {
         const onHost = a.onHost as { onmessage?: (m: unknown) => void } | undefined;
         const onDone = a.onDone as { onmessage?: (m: unknown) => void } | undefined;

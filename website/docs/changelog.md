@@ -6,6 +6,10 @@
   permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
   checkboxes or a number such as `755`.
 
+- **This computer** in Tools lists your network interfaces and addresses
+  (IPv4 and IPv6 with prefix). The LAN scan now starts with your real
+  subnet instead of always guessing /24.
+
 - **SSH keepalive setting.** *Settings → Connections → SSH keepalive*
   sets how often idle SSH connections send a keepalive (15 s to 5
   minutes, or off; 30 s as before).
@@ -43,6 +47,12 @@
   Microsoft Coreutils now included in the Windows installers (MIT), or from
   an installed Microsoft Coreutils, Git for Windows or MSYS2, without
   changing the system PATH.
+
+- **Built-in X server on Windows.** The Windows installers include yserver
+  (MIT): sessions with *Forward X11* now work without installing anything
+  (Windows 11 with a Vulkan 1.3 graphics driver). An installed VcXsrv or
+  Xming is still preferred. Termalith now checks that the X server it
+  starts accepts its access cookie.
 
 ## 0.6.1 (2026-11-26)
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **SSH keepalive setting.** *Settings → Connections → SSH keepalive*
+  sets how often idle SSH connections send a keepalive (15 s to 5
+  minutes, or off; 30 s as before).
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

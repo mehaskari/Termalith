@@ -55,6 +55,7 @@ height and cursor before you save.
 | Setting | What it does |
 |---|---|
 | **Reconnect automatically** | When an SSH connection drops, Termalith reconnects after 5 seconds, with a Cancel button. |
+| **SSH keepalive** | A small message on idle SSH connections every 15 s to 5 minutes (default 30 s), so firewalls and NAT routers do not drop them; three unanswered ones end a dead connection, and *Reconnect automatically* takes over. *Off* sends none. Applies to new connections, jump hosts included. |
 | **Show RDP and VNC inside Termalith** | Experimental. Opens desktops in a tab instead of the installed client ([Remote desktop](remote-desktop.md)). |
 | **Server monitor under SSH terminals** | CPU, load, memory, disk and network of Linux, macOS and FreeBSD servers, refreshed every 3 seconds by a read-only command. |
 

@@ -150,7 +150,14 @@ pub struct Settings {
     /// Windows, MSYS2) to the PATH of local PowerShell and cmd terminals
     /// (M-015, ADR-046).
     pub unix_tools: bool,
+    /// Seconds between SSH keepalive messages (0 = off). Keeps firewalls
+    /// and NAT from dropping idle connections and notices a dead one after
+    /// three unanswered messages.
+    pub ssh_keepalive_seconds: u16,
 }
+
+/// Longest SSH keepalive interval: ten minutes.
+pub const MAX_SSH_KEEPALIVE_SECONDS: u16 = 600;
 
 /// Extra keywords per color.
 pub const MAX_HIGHLIGHT_WORDS: usize = 50;
@@ -186,6 +193,7 @@ impl Default for Settings {
             line_height: 100,
             confirm_close: false,
             unix_tools: false,
+            ssh_keepalive_seconds: 30,
         }
     }
 }
@@ -214,6 +222,11 @@ impl Settings {
         }
         if !(100..=200).contains(&self.line_height) {
             return Err(AppError::invalid("line height", "must be 100-200 %"));
+        }
+        if self.ssh_keepalive_seconds != 0
+            && !(5..=MAX_SSH_KEEPALIVE_SECONDS).contains(&self.ssh_keepalive_seconds)
+        {
+            return Err(AppError::invalid("keepalive", "off, or 5 to 600 seconds"));
         }
         if self.auto_lock_minutes > MAX_AUTO_LOCK_MINUTES {
             return Err(AppError::invalid(
@@ -571,6 +584,12 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"fontSize":14}"#).unwrap();
         assert_eq!((old.line_height, old.confirm_close), (100, false));
         assert!(!old.unix_tools, "off until the user turns it on");
+        assert_eq!(old.ssh_keepalive_seconds, 30, "as before the setting");
+        assert_eq!(crate::connect::keepalive_interval(0), None);
+        assert_eq!(
+            crate::connect::keepalive_interval(45),
+            Some(std::time::Duration::from_secs(45))
+        );
         old.validate().unwrap();
     }
 
@@ -604,6 +623,11 @@ mod tests {
             assert!(s.save_settings(&custom).is_err(), "line height {bad}");
         }
         custom.line_height = 100;
+        for (secs, ok) in [(0, true), (5, true), (600, true), (4, false), (601, false)] {
+            custom.ssh_keepalive_seconds = secs;
+            assert_eq!(s.save_settings(&custom).is_ok(), ok, "keepalive {secs}");
+        }
+        custom.ssh_keepalive_seconds = 30;
         custom.highlight_bad = vec!["err-disabled".into(), "down".into()];
         s.save_settings(&custom).unwrap();
         assert_eq!(

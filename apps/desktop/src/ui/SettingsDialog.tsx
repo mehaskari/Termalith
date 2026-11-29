@@ -86,6 +86,7 @@ export const SETTINGS_INDEX: Array<{ id: string; section: SectionId; label: stri
   { id: "unix-tools", section: "terminal", label: "Unix commands in PowerShell and cmd", words: "ls grep coreutils git bash windows", windowsOnly: true },
   { id: "highlight", section: "keywords", label: "Color keywords in output", words: "highlight error warning ok red yellow green" },
   { id: "reconnect", section: "connections", label: "Reconnect automatically", words: "drop lost ssh reconnect" },
+  { id: "keepalive", section: "connections", label: "SSH keepalive", words: "idle timeout firewall nat disconnect" },
   { id: "embedded-rdp", section: "connections", label: "Show RDP and VNC inside Termalith", words: "remote desktop embedded vnc" },
   { id: "monitor", section: "connections", label: "Server monitor", words: "cpu memory load network bar" },
   { id: "proxy", section: "proxy", label: "Proxy", words: "socks socks5 http connect firewall" },
@@ -130,6 +131,16 @@ export const AUTO_LOCK_CHOICES: Array<[number, string]> = [
   [30, "30 minutes"],
   [60, "1 hour"],
   [240, "4 hours"],
+];
+
+/** SSH keepalive choices in seconds (0 = off). */
+export const KEEPALIVE_CHOICES: Array<[number, string]> = [
+  [0, "Off"],
+  [15, "Every 15 s"],
+  [30, "Every 30 s"],
+  [60, "Every minute"],
+  [120, "Every 2 minutes"],
+  [300, "Every 5 minutes"],
 ];
 
 /** Line heights offered, in percent of the font size. */
@@ -617,6 +628,26 @@ export function SettingsDialog({
           <Card>
             <Row id="reconnect" label="Reconnect automatically" hint="When an SSH connection drops, try again with a countdown.">
               <Toggle id="reconnect" checked={s.autoReconnect} onChange={(autoReconnect) => set({ autoReconnect })} />
+            </Row>
+            <Row
+              id="keepalive"
+              label="SSH keepalive"
+              hint="A small message on idle connections, so firewalls and routers do not drop them; three unanswered ones end a dead connection (and reconnect starts)."
+            >
+              <select
+                id="set-keepalive"
+                value={s.sshKeepaliveSeconds}
+                onChange={(e) => set({ sshKeepaliveSeconds: Number(e.target.value) })}
+              >
+                {KEEPALIVE_CHOICES.some(([v]) => v === s.sshKeepaliveSeconds) ? null : (
+                  <option value={s.sshKeepaliveSeconds}>Every {s.sshKeepaliveSeconds} s</option>
+                )}
+                {KEEPALIVE_CHOICES.map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </Row>
             <Row
               id="embedded-rdp"

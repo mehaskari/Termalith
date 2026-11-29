@@ -82,4 +82,10 @@ confirmClose: boolean,
  * Windows, MSYS2) to the PATH of local PowerShell and cmd terminals
  * (M-015, ADR-046).
  */
-unixTools: boolean, };
+unixTools: boolean, 
+/**
+ * Seconds between SSH keepalive messages (0 = off). Keeps firewalls
+ * and NAT from dropping idle connections and notices a dead one after
+ * three unanswered messages.
+ */
+sshKeepaliveSeconds: number, };

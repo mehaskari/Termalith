@@ -15,6 +15,8 @@ use crate::ShellSpec;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnixToolsKind {
     MicrosoftCoreutils,
+    /// Microsoft Coreutils shipped with Termalith (M-015 step B).
+    BuiltIn,
     GitForWindows,
     Msys2,
 }
@@ -30,6 +32,7 @@ impl UnixTools {
     pub fn name(&self) -> &'static str {
         match self.kind {
             UnixToolsKind::MicrosoftCoreutils => "Microsoft Coreutils",
+            UnixToolsKind::BuiltIn => "Microsoft Coreutils (built in)",
             UnixToolsKind::GitForWindows => "Git for Windows",
             UnixToolsKind::Msys2 => "MSYS2",
         }
@@ -37,7 +40,10 @@ impl UnixTools {
 
     /// Whether the folder goes before Windows' own `System32`.
     pub fn before_system(&self) -> bool {
-        self.kind == UnixToolsKind::MicrosoftCoreutils
+        matches!(
+            self.kind,
+            UnixToolsKind::MicrosoftCoreutils | UnixToolsKind::BuiltIn
+        )
     }
 }
 
@@ -93,6 +99,87 @@ pub fn find_installed() -> Option<UnixTools> {
         return None;
     }
     find(|k| std::env::var_os(k), Path::is_file)
+}
+
+/// Which tools to use: an installed Microsoft Coreutils (kept up to date by
+/// the user), else the built-in copy, else Git for Windows or MSYS2.
+pub fn choose(
+    installed: Option<UnixTools>,
+    built_in: impl FnOnce() -> Option<UnixTools>,
+) -> Option<UnixTools> {
+    match installed {
+        Some(t) if t.kind == UnixToolsKind::MicrosoftCoreutils => Some(t),
+        other => built_in().or(other),
+    }
+}
+
+/// Makes the built-in Microsoft Coreutils usable: copies `exe` (shipped in
+/// the app's resources, read-only) to `dest/coreutils.exe` when it changed,
+/// and links every command it lists (`list`, normally `coreutils --list`)
+/// as `dest/bin/<name>.exe`. Hard links cost no space; where they fail the
+/// command is copied. Returns the folder for the PATH.
+pub fn prepare_built_in(
+    exe: &Path,
+    dest: &Path,
+    list: impl FnOnce(&Path) -> std::io::Result<Vec<String>>,
+) -> std::io::Result<UnixTools> {
+    use std::fs;
+    fs::create_dir_all(dest)?;
+    let target = dest.join("coreutils.exe");
+    let bin = dest.join("bin");
+    let source_len = fs::metadata(exe)?.len();
+    let fresh = fs::metadata(&target).map(|m| m.len()).ok() != Some(source_len);
+    if fresh {
+        // Old links point at the old file: start the folder again.
+        let _ = fs::remove_dir_all(&bin);
+        let tmp = dest.join("coreutils.exe.tmp");
+        fs::copy(exe, &tmp)?;
+        fs::rename(&tmp, &target)?;
+    }
+    // Links already made for this copy: nothing to list or link.
+    let linked = fs::read_dir(&bin).is_ok_and(|mut d| d.next().is_some());
+    if !fresh && linked {
+        return Ok(UnixTools {
+            kind: UnixToolsKind::BuiltIn,
+            dir: bin,
+        });
+    }
+    fs::create_dir_all(&bin)?;
+    for name in list(&target)? {
+        let name = name.trim();
+        // Only plain command names; never paths or the manager.
+        if name.is_empty()
+            || name == "coreutils-manager"
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            continue;
+        }
+        let link = bin.join(format!("{name}.exe"));
+        if link.exists() {
+            continue;
+        }
+        if fs::hard_link(&target, &link).is_err() {
+            fs::copy(&target, &link)?;
+        }
+    }
+    Ok(UnixTools {
+        kind: UnixToolsKind::BuiltIn,
+        dir: bin,
+    })
+}
+
+/// The command names a multicall `coreutils.exe` knows (`--list`).
+pub fn list_commands(exe: &Path) -> std::io::Result<Vec<String>> {
+    let out = std::process::Command::new(exe).arg("--list").output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other("coreutils --list failed"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect())
 }
 
 /// `path` with `dir` added: before the `System32` entry when `before_system`
@@ -179,6 +266,64 @@ mod tests {
         assert_eq!(ms.name(), "Microsoft Coreutils");
         assert!(find(env, |_| false).is_none());
         assert!(candidates(|_| None).is_empty());
+    }
+
+    #[test]
+    fn installed_microsoft_coreutils_wins_then_built_in_then_git() {
+        let tool = |kind| UnixTools {
+            kind,
+            dir: PathBuf::from("x"),
+        };
+        let built_in = || Some(tool(UnixToolsKind::BuiltIn));
+        let pick = |installed| choose(installed, built_in).map(|t| t.kind);
+        use UnixToolsKind::*;
+        assert_eq!(
+            pick(Some(tool(MicrosoftCoreutils))),
+            Some(MicrosoftCoreutils)
+        );
+        assert_eq!(pick(Some(tool(GitForWindows))), Some(BuiltIn));
+        assert_eq!(pick(None), Some(BuiltIn));
+        assert_eq!(
+            choose(Some(tool(GitForWindows)), || None).map(|t| t.kind),
+            Some(GitForWindows)
+        );
+        assert!(tool(BuiltIn).before_system());
+    }
+
+    #[test]
+    fn the_built_in_copy_is_prepared_once_with_a_link_per_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("shipped.exe");
+        std::fs::write(&exe, b"multicall").unwrap();
+        let dest = dir.path().join("data");
+        let names = || {
+            Ok(vec![
+                "ls".to_owned(),
+                "grep".into(),
+                "coreutils-manager".into(),
+                "[".into(),
+                "../evil".into(),
+            ])
+        };
+        let tools = prepare_built_in(&exe, &dest, |_| names()).unwrap();
+        assert_eq!(tools.kind, UnixToolsKind::BuiltIn);
+        assert!(tools.dir.join("ls.exe").is_file());
+        assert!(tools.dir.join("grep.exe").is_file());
+        assert!(!tools.dir.join("coreutils-manager.exe").exists());
+        assert!(!tools.dir.join("[.exe").exists());
+        assert!(!dest.join("evil.exe").exists());
+        // Unchanged: nothing is copied or listed again and links stay.
+        prepare_built_in(&exe, &dest, |_| panic!("listed again")).unwrap();
+        assert!(tools.dir.join("ls.exe").is_file());
+        // A new version replaces the copy and the links.
+        std::fs::write(&exe, b"multicall v2").unwrap();
+        let again = prepare_built_in(&exe, &dest, |_| Ok(vec!["cat".to_owned()])).unwrap();
+        assert!(again.dir.join("cat.exe").is_file());
+        assert!(!again.dir.join("ls.exe").exists(), "old links removed");
+        assert_eq!(
+            std::fs::read(again.dir.join("cat.exe")).unwrap(),
+            b"multicall v2"
+        );
     }
 
     #[test]

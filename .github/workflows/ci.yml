@@ -389,7 +389,21 @@ jobs:
           $loader = Get-ChildItem -Recurse $out -Filter 'vulkan-1.dll' | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
           if (-not (Test-Path "$env:windir\System32\vulkan-1.dll") -and $loader) { Copy-Item $loader.FullName $dest }
           Write-Host "loader next to yserver: $(Test-Path (Join-Path $dest 'vulkan-1.dll'))"
-          $env:TERMALITH_TEST_YSERVER = Join-Path $dest 'yserver.exe'
+          # Run it by hand first, to see why it stops.
+          $exe = Join-Path $dest 'yserver.exe'
+          $auth = Join-Path $env:RUNNER_TEMP 'probe.auth'
+          [IO.File]::WriteAllBytes($auth, [byte[]](255,255,0,0,0,1,48,0,18) + [Text.Encoding]::ASCII.GetBytes('MIT-MAGIC-COOKIE-1') + [byte[]](0,16) + (1..16))
+          $out = Join-Path $env:RUNNER_TEMP 'ys.out'; $err = Join-Path $env:RUNNER_TEMP 'ys.err'
+          $env:RUST_BACKTRACE = '1'; $env:RUST_LOG = 'debug'
+          $p = Start-Process -FilePath $exe -ArgumentList ':0','-auth',$auth -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          Start-Sleep -Seconds 8
+          Write-Host "running after 8 s: $(-not $p.HasExited); exit code: $($p.ExitCode)"
+          if (-not $p.HasExited) { Stop-Process $p -Force }
+          Write-Host '--- stdout'; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 40
+          Write-Host '--- stderr'; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 60
+          Get-ChildItem "$env:LOCALAPPDATA\yserver", "$env:APPDATA\yserver" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "file: $($_.FullName)"; if ($_.Extension -eq '.log') { Get-Content $_.FullName | Select-Object -Last 40 } }
+          Write-Host "session: $([Environment]::UserInteractive) user $env:USERNAME"
+          $env:TERMALITH_TEST_YSERVER = $exe
           $env:TERMALITH_REQUIRE_YSERVER = '1'
           cargo test -p app-core --test x_server_windows -- --nocapture
 

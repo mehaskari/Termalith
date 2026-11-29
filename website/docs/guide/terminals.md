@@ -11,6 +11,12 @@ terminal on your computer; right-click **Local** to pick a shell (zsh, bash, fis
 Git Bash and WSL distributions). Set the default in [Settings](settings.md)
 → *Shell for new local terminals*.
 
+On Windows, PowerShell and cmd have no `ls` or `grep`. Install Microsoft
+Coreutils (`winget install Microsoft.Coreutils`) or Git for Windows and turn
+on *Settings → Terminal → Unix commands in PowerShell and cmd*: Termalith's
+local terminals then find those commands, without changes to the system
+PATH.
+
 ## Tabs
 
 Every connection opens in a tab. Right-click a tab (or press

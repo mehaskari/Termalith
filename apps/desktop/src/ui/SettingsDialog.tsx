@@ -21,6 +21,7 @@ import {
   isIpcError,
   proxyPasswordStatus,
   setProxyPassword,
+  unixToolsStatus,
 } from "../terminal/api";
 import { Dialog } from "./Dialog";
 import { MasterPasswordSettings } from "./MasterPassword";
@@ -40,6 +41,8 @@ interface Props {
   onSecretsReset?: () => void;
   /** Running from a portable folder (passwords only with a master password). */
   portable?: boolean;
+  /** Windows: show the Unix commands setting. */
+  windows?: boolean;
 }
 
 export type SectionId =
@@ -66,7 +69,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; icon: LucideIcon; b
 ];
 
 /** Every setting by section, with the words a search finds it by. */
-export const SETTINGS_INDEX: Array<{ id: string; section: SectionId; label: string; words: string }> = [
+export const SETTINGS_INDEX: Array<{ id: string; section: SectionId; label: string; words: string; windowsOnly?: boolean }> = [
   { id: "theme", section: "appearance", label: "Theme", words: "dark light system mode" },
   { id: "scheme", section: "appearance", label: "Terminal colors", words: "color scheme palette solarized" },
   { id: "font", section: "appearance", label: "Terminal font", words: "typeface family monospace" },
@@ -80,6 +83,7 @@ export const SETTINGS_INDEX: Array<{ id: string; section: SectionId; label: stri
   { id: "paste-warning", section: "terminal", label: "Warn before risky pastes", words: "paste multiple lines clipboard" },
   { id: "confirm-close", section: "terminal", label: "Ask before closing a connected tab", words: "close tab confirm quit" },
   { id: "log", section: "terminal", label: "Log every terminal", words: "logging record file documents" },
+  { id: "unix-tools", section: "terminal", label: "Unix commands in PowerShell and cmd", words: "ls grep coreutils git bash windows", windowsOnly: true },
   { id: "highlight", section: "keywords", label: "Color keywords in output", words: "highlight error warning ok red yellow green" },
   { id: "reconnect", section: "connections", label: "Reconnect automatically", words: "drop lost ssh reconnect" },
   { id: "embedded-rdp", section: "connections", label: "Show RDP and VNC inside Termalith", words: "remote desktop embedded vnc" },
@@ -93,10 +97,10 @@ export const SETTINGS_INDEX: Array<{ id: string; section: SectionId; label: stri
 ];
 
 /** Settings whose label, section or search words contain every typed word. */
-export function searchSettings(query: string) {
+export function searchSettings(query: string, windows = false) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
-  return SETTINGS_INDEX.filter((e) => {
+  return SETTINGS_INDEX.filter((e) => windows || !e.windowsOnly).filter((e) => {
     const section = SECTIONS.find((s) => s.id === e.section)?.label ?? "";
     const hay = `${e.label} ${section} ${e.words}`.toLowerCase();
     return words.every((w) => hay.includes(w));
@@ -313,7 +317,16 @@ function TerminalPreview({ s }: { s: Settings }) {
 
 // ------------------------------------------------------------ the dialog
 
-export function SettingsDialog({ initial, shells, onSave, onCancel, secretsAvailable = false, onSecretsReset, portable = false }: Props) {
+export function SettingsDialog({
+  initial,
+  shells,
+  onSave,
+  onCancel,
+  secretsAvailable = false,
+  onSecretsReset,
+  portable = false,
+  windows = false,
+}: Props) {
   const start = useMemo(() => ({ ...DEFAULT_SETTINGS, ...initial }), [initial]);
   const [s, setS] = useState<Settings>(start);
   const [section, setSection] = useState<SectionId>("appearance");
@@ -333,9 +346,14 @@ export function SettingsDialog({ initial, shells, onSave, onCancel, secretsAvail
   useEffect(() => {
     proxyPasswordStatus().then(setHasProxyPassword, () => {});
   }, []);
+  /** Windows: the Unix tools found (undefined while looking). */
+  const [unixTools, setUnixTools] = useState<{ name: string; dir: string } | null | undefined>(undefined);
+  useEffect(() => {
+    if (windows) unixToolsStatus().then(setUnixTools, () => setUnixTools(null));
+  }, [windows]);
   const mac = isMacPlatform();
   const dirty = JSON.stringify(s) !== JSON.stringify(start) || proxyPassword !== "" || forgetProxyPassword;
-  const results = searchSettings(query);
+  const results = searchSettings(query, windows);
   const current = SECTIONS.find((x) => x.id === section) ?? (SECTIONS[0] as (typeof SECTIONS)[number]);
 
   // After jumping to a search result, bring the row into view and mark it briefly.
@@ -541,6 +559,29 @@ export function SettingsDialog({ initial, shells, onSave, onCancel, secretsAvail
               >
                 <Toggle id="log" checked={s.logSessions} onChange={(logSessions) => set({ logSessions })} />
               </Row>
+              {windows && (
+                <Row
+                  id="unix-tools"
+                  label="Unix commands in PowerShell and cmd"
+                  hint={
+                    unixTools === undefined ? (
+                      "Looking for installed tools…"
+                    ) : unixTools ? (
+                      <>
+                        Uses {unixTools.name} (<code>{unixTools.dir}</code>) in new local terminals: <code>ls</code>,{" "}
+                        <code>grep</code>, <code>cat</code>… The system PATH is not changed.
+                      </>
+                    ) : (
+                      <>
+                        None found. Install Microsoft Coreutils (<code>winget install Microsoft.Coreutils</code>) or
+                        Git for Windows, then open a new terminal.
+                      </>
+                    )
+                  }
+                >
+                  <Toggle id="unix-tools" checked={s.unixTools} onChange={(unixTools) => set({ unixTools })} />
+                </Row>
+              )}
             </Card>
           </>
         );

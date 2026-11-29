@@ -96,6 +96,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             terminal::terminal_open,
+            terminal::unix_tools_status,
             terminal::terminal_shells,
             terminal::telnet_open,
             terminal::terminal_write,

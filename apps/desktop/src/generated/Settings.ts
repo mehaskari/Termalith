@@ -76,4 +76,10 @@ lineHeight: number,
 /**
  * Ask before closing a tab whose connection is open.
  */
-confirmClose: boolean, };
+confirmClose: boolean, 
+/**
+ * Windows: add installed Unix commands (Microsoft Coreutils, Git for
+ * Windows, MSYS2) to the PATH of local PowerShell and cmd terminals
+ * (M-015, ADR-046).
+ */
+unixTools: boolean, };

@@ -113,6 +113,11 @@ describe("settings dialog", () => {
     expect(searchSettings("nothing-like-this")).toEqual([]);
   });
 
+  it("finds Windows-only settings only on Windows", () => {
+    expect(searchSettings("coreutils")).toEqual([]);
+    expect(searchSettings("coreutils", true).map((r) => r.id)).toEqual(["unix-tools"]);
+  });
+
   it("indexes only sections that exist, each section at least once", () => {
     const ids = new Set(SECTIONS.map((s) => s.id));
     expect(SETTINGS_INDEX.every((e) => ids.has(e.section))).toBe(true);

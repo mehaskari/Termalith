@@ -146,6 +146,10 @@ pub struct Settings {
     pub line_height: u8,
     /// Ask before closing a tab whose connection is open.
     pub confirm_close: bool,
+    /// Windows: add installed Unix commands (Microsoft Coreutils, Git for
+    /// Windows, MSYS2) to the PATH of local PowerShell and cmd terminals
+    /// (M-015, ADR-046).
+    pub unix_tools: bool,
 }
 
 /// Extra keywords per color.
@@ -181,6 +185,7 @@ impl Default for Settings {
             auto_lock_minutes: 0,
             line_height: 100,
             confirm_close: false,
+            unix_tools: false,
         }
     }
 }
@@ -565,6 +570,7 @@ mod tests {
     fn settings_saved_before_line_height_get_the_defaults() {
         let old: Settings = serde_json::from_str(r#"{"fontSize":14}"#).unwrap();
         assert_eq!((old.line_height, old.confirm_close), (100, false));
+        assert!(!old.unix_tools, "off until the user turns it on");
         old.validate().unwrap();
     }
 

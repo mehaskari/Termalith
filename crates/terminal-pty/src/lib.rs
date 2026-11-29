@@ -13,6 +13,7 @@ mod flow;
 mod manager;
 mod shell;
 mod types;
+pub mod unix_tools;
 
 pub use backend::{NativePtyBackend, PtyBackend, PtyControl, SpawnedPty};
 pub use error::PtyError;

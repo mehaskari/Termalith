@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-net-interfaces"
+description = "Enables the net_interfaces command without any pre-configured scope."
+commands.allow = ["net_interfaces"]
+
+[[permission]]
+identifier = "deny-net-interfaces"
+description = "Denies the net_interfaces command without any pre-configured scope."
+commands.deny = ["net_interfaces"]

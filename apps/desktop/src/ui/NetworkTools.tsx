@@ -5,6 +5,8 @@ import {
   dnsLookup,
   isIpcError,
   localSubnet,
+  type NetAddress,
+  netInterfaces,
   startBandwidth,
   startLanScan,
   startProbe,
@@ -16,8 +18,9 @@ import type { DroppedFile } from "../terminal/api";
 import { ServersTool } from "./ServersTool";
 import { calcSubnet } from "./subnet";
 
-type Tool = "ping" | "traceroute" | "tcp" | "scan" | "lan" | "bandwidth" | "dns" | "subnet" | "wol" | "servers";
+type Tool = "local" | "ping" | "traceroute" | "tcp" | "scan" | "lan" | "bandwidth" | "dns" | "subnet" | "wol" | "servers";
 const TOOLS: Array<[Tool, string]> = [
+  ["local", "This computer"],
   ["ping", "Ping"],
   ["traceroute", "Traceroute"],
   ["tcp", "TCP port check"],
@@ -49,6 +52,7 @@ export function NetworkTools({ dropped = null }: { dropped?: DroppedFile | null 
         ))}
       </nav>
       <div className="tools-body">
+        {tool === "local" && <LocalTool />}
         {(tool === "ping" || tool === "traceroute") && <ProbeTool key={tool} kind={tool} />}
         {tool === "tcp" && <TcpTool />}
         {tool === "dns" && <DnsTool />}
@@ -484,5 +488,85 @@ function WolTool() {
       <p className="hint">The computer must have Wake-on-LAN enabled and be on this network (or the broadcast must reach it).</p>
       {result && <p className="tool-result">{result}</p>}
     </form>
+  );
+}
+
+/** This computer's interfaces and addresses, read from the system. */
+function LocalTool() {
+  const [list, setList] = useState<NetAddress[] | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    setError(null);
+    netInterfaces().then(setList, (e) => setError(msg(e)));
+  };
+  useEffect(load, []);
+  const shown = (list ?? []).filter((a) => showAll || (!a.loopback && !a.linkLocal));
+  const copy = (text: string) =>
+    void navigator.clipboard.writeText(text).then(
+      () => setCopied(text),
+      (e) => setError(msg(e)),
+    );
+  return (
+    <div className="tool-form">
+      <p className="hint">
+        Addresses of this computer&apos;s network interfaces, read from the system. Nothing is sent; Termalith does not
+        look up your public address.
+      </p>
+      <div className="row">
+        <button type="button" onClick={load}>
+          Refresh
+        </button>
+        <label className="checkbox">
+          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+          Show loopback and link-local addresses
+        </label>
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      {list && shown.length === 0 && <p className="hint">No network address (offline?).</p>}
+      {shown.length > 0 && (
+        <table className="lan-hosts">
+          <thead>
+            <tr>
+              <th scope="col">Interface</th>
+              <th scope="col">Address</th>
+              <th scope="col">Type</th>
+              <th scope="col" aria-label="Copy" />
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((a) => (
+              <tr key={`${a.interface}-${a.address}`}>
+                <td>{a.interface}</td>
+                <td>
+                  <code>
+                    {a.address}/{a.prefix}
+                  </code>
+                </td>
+                <td className="hint">
+                  {a.ipv6 ? "IPv6" : "IPv4"}
+                  {a.loopback ? ", loopback" : a.linkLocal ? ", link-local" : ""}
+                </td>
+                <td>
+                  <button type="button" className="icon" aria-label={`Copy ${a.address}`} title="Copy" onClick={() => copy(a.address)}>
+                    ⧉
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {copied && (
+        <p className="hint" role="status">
+          Copied {copied}.
+        </p>
+      )}
+    </div>
   );
 }

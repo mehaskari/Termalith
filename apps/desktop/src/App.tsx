@@ -1173,6 +1173,7 @@ export function App() {
           shells={shells}
           secretsAvailable={info?.secretsAvailable ?? false}
           portable={info?.portable ?? false}
+          windows={info?.platform?.startsWith("windows") ?? false}
           onSecretsReset={refresh}
           onCancel={() => {
             setSettingsOpen(false);

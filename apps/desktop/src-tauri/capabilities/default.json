@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "allow-terminal-open",
+    "allow-unix-tools-status",
     "allow-diagnostics-report",
     "allow-diagnostics-save",
     "allow-app-set-quit-guard",

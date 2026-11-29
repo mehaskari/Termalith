@@ -113,18 +113,59 @@ pub async fn terminal_open(
 ) -> Result<u64, IpcError> {
     let size = TerminalSize::new(cols, rows)?;
     let hub = state.hub.clone();
+    let unix_tools = wants_unix_tools(&state);
     let (handles, sink) = logged_sink(on_output, on_exit);
     let id = tauri::async_runtime::spawn_blocking(move || -> Result<u64, IpcError> {
         let shell = match shell {
             Some(id) => terminal_pty::shell_by_id(&id)?,
             None => terminal_pty::default_shell()?,
         };
+        let shell = add_unix_tools(shell, unix_tools);
         Ok(hub.open_local(&shell, size, sink)?)
     })
     .await
     .map_err(|_| IpcError::internal("terminal task failed"))??;
     handles.register(&state, id);
     Ok(id)
+}
+
+/// Whether local terminals should get installed Unix commands (setting).
+fn wants_unix_tools(state: &AppState) -> bool {
+    state
+        .connector
+        .sessions
+        .settings()
+        .map(|s| s.unix_tools)
+        .unwrap_or(false)
+}
+
+/// PowerShell and cmd with an installed Unix tool folder on their PATH
+/// (Windows, ADR-046); other shells and systems are unchanged.
+fn add_unix_tools(shell: terminal_pty::ShellSpec, on: bool) -> terminal_pty::ShellSpec {
+    use terminal_pty::unix_tools;
+    if !on || !unix_tools::wants_unix_tools(&shell) {
+        return shell;
+    }
+    match unix_tools::find_installed() {
+        Some(tools) => unix_tools::with_unix_tools(shell, &tools),
+        None => shell,
+    }
+}
+
+/// Which Unix tools local terminals would get (Settings shows it).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnixToolsInfo {
+    name: &'static str,
+    dir: String,
+}
+
+#[tauri::command]
+pub fn unix_tools_status() -> Option<UnixToolsInfo> {
+    terminal_pty::unix_tools::find_installed().map(|t| UnixToolsInfo {
+        name: t.name(),
+        dir: t.dir.to_string_lossy().into_owned(),
+    })
 }
 
 /// Opens a saved Mosh session in a terminal with the installed `mosh`
@@ -230,8 +271,9 @@ pub async fn terminal_split(
         state.hub.open_ssh_sibling(source, size, sink).await?
     } else {
         let hub = state.hub.clone();
+        let unix_tools = wants_unix_tools(&state);
         tauri::async_runtime::spawn_blocking(move || -> Result<u64, IpcError> {
-            let shell = terminal_pty::default_shell()?;
+            let shell = add_unix_tools(terminal_pty::default_shell()?, unix_tools);
             Ok(hub.open_local(&shell, size, sink)?)
         })
         .await

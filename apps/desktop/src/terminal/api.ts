@@ -62,6 +62,8 @@ async function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
 
 export const openLocalNetworkSettings = () => invoke<void>("open_local_network_settings");
 export const restartApp = () => invoke<void>("app_restart");
+/** Installed Unix tools that Windows terminals would get (null: none found). */
+export const unixToolsStatus = () => invoke<{ name: string; dir: string } | null>("unix_tools_status");
 /** The redacted diagnostic report (About → Diagnostic report). */
 export const diagnosticsReport = () => invoke<string>("diagnostics_report");
 /** Saves a fresh report to the logs folder; returns its path. */
@@ -401,6 +403,7 @@ export const DEFAULT_SETTINGS: Settings = {
   highlightGood: [],
   lineHeight: 100,
   confirmClose: false,
+  unixTools: false,
 };
 
 export const getSettings = () => invoke<Settings>("settings_get");

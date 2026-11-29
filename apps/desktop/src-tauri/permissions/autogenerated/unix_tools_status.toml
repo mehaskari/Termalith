@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unix-tools-status"
+description = "Enables the unix_tools_status command without any pre-configured scope."
+commands.allow = ["unix_tools_status"]
+
+[[permission]]
+identifier = "deny-unix-tools-status"
+description = "Denies the unix_tools_status command without any pre-configured scope."
+commands.deny = ["unix_tools_status"]

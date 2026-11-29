@@ -52,6 +52,7 @@ fn main() {
             "open_web_link",
             "open_local_network_settings",
             "app_restart",
+            "unix_tools_status",
             "diagnostics_report",
             "diagnostics_save",
             "app_set_quit_guard",

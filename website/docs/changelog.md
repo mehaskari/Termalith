@@ -21,6 +21,12 @@
   passwords, keys, tokens, addresses, host and user names removed; copy it
   or save it to a file. Nothing is sent automatically.
 
+- **Unix commands in Windows terminals.** *Settings → Terminal → Unix
+  commands in PowerShell and cmd* adds the commands of an installed
+  Microsoft Coreutils, Git for Windows or MSYS2 (`ls`, `grep`, `cat`…) to
+  Termalith's local PowerShell and cmd terminals, without changing the
+  system PATH.
+
 ## 0.6.1 (2026-11-26)
 
 - **Redesigned Settings.** Sections in a sidebar (Appearance, Terminal,

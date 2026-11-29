@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Uploads keep permissions.** Over SFTP a replaced file keeps its
+  permissions on the server, and a new file gets the local file's (macOS
+  and Linux), so scripts stay runnable.
+
 - **This computer** in Tools lists your network interfaces and addresses
   (IPv4 and IPv6 with prefix). The LAN scan now starts with your real
   subnet instead of always guessing /24.

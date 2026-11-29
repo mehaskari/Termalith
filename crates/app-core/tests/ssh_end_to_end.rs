@@ -593,7 +593,9 @@ async fn remote_files_list_and_change_a_real_server() {
         .map(|e| e.name)
         .collect();
     assert_eq!(names, ["b"]);
-    // Permissions: set, read back, and nonsense refused.
+    // Permissions: set, read back, and nonsense refused. Windows' OpenSSH
+    // server accepts the request but its files have no Unix bits, so the
+    // value is only read back from a Unix server.
     files.set_mode(&b, 0o750).await.unwrap();
     let mode = |entries: Vec<protocol_ssh::RemoteEntry>| {
         entries
@@ -602,9 +604,13 @@ async fn remote_files_list_and_change_a_real_server() {
             .and_then(|e| e.permissions)
             .map(|m| m & 0o7777)
     };
-    assert_eq!(mode(files.list(&dir).await.unwrap()), Some(0o750));
+    if cfg!(unix) {
+        assert_eq!(mode(files.list(&dir).await.unwrap()), Some(0o750));
+    }
     files.set_mode(&b, 0o700).await.unwrap();
-    assert_eq!(mode(files.list(&dir).await.unwrap()), Some(0o700));
+    if cfg!(unix) {
+        assert_eq!(mode(files.list(&dir).await.unwrap()), Some(0o700));
+    }
     assert!(files.set_mode(&b, 0o10000).await.is_err());
     files.delete(&b).await.unwrap();
     assert!(files.list(&dir).await.unwrap().is_empty());

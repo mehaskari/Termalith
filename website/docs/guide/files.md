@@ -50,7 +50,8 @@ description: Files in Termalith — the SFTP panel and file browser, FTP and FTP
   hover), and **⋯ → Permissions…** changes them: read, write and run (for
   a folder: open) for the owner, the group and everyone else, or the number
   such as `644` or `0755`. FTP and S3 have no standard permissions, so the
-  item is not shown there.
+  item is not shown there. Windows servers (OpenSSH for Windows) accept the
+  change but keep their own file permissions.
 - Type a path into the path field, or use **↑** (or
   <kbd>Alt</kbd>+<kbd>↑</kbd>, <kbd>Backspace</kbd>) for the parent folder.
 

@@ -867,6 +867,9 @@ export const sftpMkdir = (terminalId: TerminalId, dir: string, name: string) =>
 /** Renames within `dir`; never replaces an existing entry. */
 export const sftpRename = (terminalId: TerminalId, dir: string, from: string, to: string) =>
   invoke<void>("sftp_rename", { terminalId, dir, from, to });
+/** Sets the permission bits of `name` in `dir` (SFTP only). */
+export const sftpChmod = (terminalId: TerminalId, dir: string, name: string, mode: number) =>
+  invoke<void>("sftp_chmod", { terminalId, dir, name, mode });
 
 /** Deletes a file, symlink or empty folder. */
 export const sftpDelete = (terminalId: TerminalId, dir: string, name: string) =>

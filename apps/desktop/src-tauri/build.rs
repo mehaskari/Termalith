@@ -108,6 +108,7 @@ fn main() {
             "sftp_save_text",
             "sftp_mkdir",
             "sftp_rename",
+            "sftp_chmod",
             "sftp_delete",
             "known_host_forget",
             "ssh_config_preview",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **File permissions over SFTP.** The file browser shows each entry's
+  permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
+  checkboxes or a number such as `755`.
+
 - **Uploads keep permissions.** Over SFTP a replaced file keeps its
   permissions on the server, and a new file gets the local file's (macOS
   and Linux), so scripts stay runnable.

@@ -573,8 +573,9 @@ export function SettingsDialog({
                       </>
                     ) : (
                       <>
-                        None found. Install Microsoft Coreutils (<code>winget install Microsoft.Coreutils</code>) or
-                        Git for Windows, then open a new terminal.
+                        None found in this build. Install Microsoft Coreutils{" "}
+                        (<code>winget install Microsoft.Coreutils</code>) or Git for Windows, then open a new
+                        terminal.
                       </>
                     )
                   }

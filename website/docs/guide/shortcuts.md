@@ -35,3 +35,13 @@ into the tab (the terminal or file list), <kbd>Delete</kbd> closes it,
 
 **Files panel:** <kbd>↑</kbd> <kbd>↓</kbd> move between files;
 <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Backspace</kbd> opens the parent folder.
+
+## High contrast
+
+When the system asks for more contrast (macOS: *System Settings →
+Accessibility → Display → Increase contrast*; Windows: a contrast theme),
+Termalith draws stronger lines and text and thicker focus rings, and the
+connection lights differ by shape as well as color: a filled dot is
+connected, a ring is connecting, a square is dropped. Windows contrast
+themes also recolor switches and selected items with the system's colors.
+

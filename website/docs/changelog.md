@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **High contrast.** With the system's increased-contrast option (macOS) or
+  a contrast theme (Windows), lines, text and focus rings get stronger and
+  connection lights differ by shape too.
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

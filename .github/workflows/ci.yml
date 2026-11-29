@@ -384,6 +384,12 @@ jobs:
           if (-not $icd) { throw 'no lavapipe ICD in the archive' }
           $env:VK_DRIVER_FILES = $icd.FullName
           $env:VK_ICD_FILENAMES = $icd.FullName
+          # Elevated processes ignore those variables: register the driver
+          # the way real drivers do (runner only).
+          $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+          Get-ItemProperty $key | Format-List | Out-String | Write-Host
           $dest = Join-Path $env:RUNNER_TEMP 'x-server'
           # The Vulkan loader: from the system if present, else Mesa's archive.
           $loader = Get-ChildItem -Recurse $out -Filter 'vulkan-1.dll' | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1

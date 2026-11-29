@@ -6,6 +6,10 @@
   permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
   checkboxes or a number such as `755`.
 
+- **Database backup before updates.** When a new version changes the
+  database's layout, the old database is first copied next to it
+  (`termalith.db.v<N>.bak`, the newest three are kept).
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

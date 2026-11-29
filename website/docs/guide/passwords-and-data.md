@@ -64,6 +64,14 @@ not travel with the stick.
 In portable mode everything except downloads is in `TermalithData`.
 Back up your sessions with **Import → Export sessions…**.
 
+Before a new version changes the database's layout, Termalith copies the
+old database next to it as `termalith.db.v<N>.bak` (N is the old layout
+number) and keeps the newest three. If an update ever loses sessions, quit
+Termalith and rename the newest backup to `termalith.db`: the previous
+version of Termalith opens it as it was, and a newer one updates it
+again. The copies hold no passwords; those stay
+in the system keychain or the master-password vault.
+
 ## What Termalith never does
 
 - **No telemetry, no account.** Termalith connects only to the hosts you

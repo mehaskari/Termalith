@@ -255,6 +255,54 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     "ALTER TABLE sessions ADD COLUMN implicit_tls INTEGER NOT NULL DEFAULT 0;",
 ];
 
+/// Backups kept next to the database, newest last.
+pub const MAX_DB_BACKUPS: usize = 3;
+
+/// Before an existing database is migrated, writes a consistent copy of
+/// it (`VACUUM INTO`) next to `path` as `<name>.v<old>.bak`, and keeps only
+/// the newest [`MAX_DB_BACKUPS`]. A new or current database needs none.
+/// Returns the backup's path when one was written. The copy holds what the
+/// database holds: no secrets (those are in the keychain or vault).
+pub(crate) fn backup_before_migration(
+    conn: &Connection,
+    path: &std::path::Path,
+) -> Result<Option<std::path::PathBuf>, AppError> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let target = MIGRATIONS.len() as i64;
+    if version == 0 || version >= target {
+        return Ok(None);
+    }
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return Ok(None);
+    };
+    let backup = dir.join(format!("{name}.v{version}.bak"));
+    if backup.exists() {
+        std::fs::remove_file(&backup).map_err(|e| AppError::Db(e.to_string()))?;
+    }
+    conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
+    // Oldest first by schema version; remove all but the newest few.
+    let prefix = format!("{name}.v");
+    let mut old: Vec<(i64, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .map_err(|e| AppError::Db(e.to_string()))?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let file = e.file_name().to_str()?.to_owned();
+            let v = file
+                .strip_prefix(&prefix)?
+                .strip_suffix(".bak")?
+                .parse()
+                .ok()?;
+            Some((v, e.path()))
+        })
+        .collect();
+    old.sort();
+    let extra = old.len().saturating_sub(MAX_DB_BACKUPS);
+    for (_, p) in old.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(Some(backup))
+}
+
 pub(crate) fn migrate(conn: &mut Connection) -> Result<(), AppError> {
     // Table rebuilds must not trigger ON DELETE actions (SQLite's documented
     // procedure); integrity is checked before foreign keys are turned on.

@@ -590,6 +590,8 @@ impl SessionStore {
         }
         let mut conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        // A copy of the old database first, in case a migration goes wrong.
+        crate::migrations::backup_before_migration(&conn, path)?;
         migrate(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -1254,6 +1256,75 @@ mod tests {
             ),
             Err(AppError::NotFound)
         ));
+    }
+
+    #[test]
+    fn an_old_database_is_backed_up_before_migrating_and_only_three_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("termalith.db");
+        let old = |version: usize| {
+            let _ = std::fs::remove_file(&path);
+            let mut conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, name, host, port, username, auth_kind, created_at, updated_at)
+                 VALUES ('ses-0123456789abcdef01234567', 'switch', 'h', 22, 'u', 'password', 1, 1)",
+                [],
+            )
+            .unwrap();
+            let tx = conn.transaction().unwrap();
+            for sql in &MIGRATIONS[1..version] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", version as i64)
+                .unwrap();
+            tx.commit().unwrap();
+        };
+        old(24);
+        SessionStore::open(&path).unwrap();
+        let backup = dir.path().join("termalith.db.v24.bak");
+        assert!(backup.is_file(), "backup of v24 written");
+        let copy = Connection::open(&backup).unwrap();
+        let v: i64 = copy
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 24, "the backup is the old database");
+        let name: String = copy
+            .query_row("SELECT name FROM sessions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "switch");
+        // Opening the migrated database again makes no new backup.
+        SessionStore::open(&path).unwrap();
+        let count = || {
+            std::fs::read_dir(dir.path())
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(".bak")
+                })
+                .count()
+        };
+        assert_eq!(count(), 1);
+        for v in [20, 21, 22, 23] {
+            old(v);
+            SessionStore::open(&path).unwrap();
+        }
+        assert_eq!(count(), crate::migrations::MAX_DB_BACKUPS);
+        assert!(
+            !dir.path().join("termalith.db.v20.bak").exists(),
+            "oldest removed"
+        );
+        assert!(
+            dir.path().join("termalith.db.v24.bak").exists(),
+            "newest kept"
+        );
+        // A new database needs no backup.
+        let fresh = tempfile::tempdir().unwrap();
+        SessionStore::open(&fresh.path().join("new.db")).unwrap();
+        assert!(!fresh.path().join("new.db.v0.bak").exists());
     }
 
     #[test]

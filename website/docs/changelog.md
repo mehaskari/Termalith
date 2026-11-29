@@ -6,6 +6,10 @@
   a contrast theme (Windows), lines, text and focus rings get stronger and
   connection lights differ by shape too.
 
+- **Database backup before updates.** When a new version changes the
+  database's layout, the old database is first copied next to it
+  (`termalith.db.v<N>.bak`, the newest three are kept).
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

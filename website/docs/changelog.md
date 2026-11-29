@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **This computer** in Tools lists your network interfaces and addresses
+  (IPv4 and IPv6 with prefix). The LAN scan now starts with your real
+  subnet instead of always guessing /24.
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

@@ -132,6 +132,7 @@ pub fn run() {
             nettools::net_scan_start,
             nettools::net_bandwidth_start,
             nettools::net_local_subnet,
+            nettools::net_interfaces,
             nettools::net_lan_scan_start,
             nettools::net_wake,
             ssh::ssh_open,

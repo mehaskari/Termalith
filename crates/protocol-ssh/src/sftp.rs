@@ -55,6 +55,22 @@ pub struct RemoteEntry {
     pub permissions: Option<u32>,
 }
 
+/// The local file's permission bits to carry over (rwx only; Unix).
+fn local_mode(local: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(local)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = local;
+        None
+    }
+}
+
 /// What a save needs to know about a remote file: used to detect that
 /// someone else changed it in the meantime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,10 +191,26 @@ impl SftpClient {
                 return Err(e);
             }
         };
+        // Permissions: a replaced file keeps its own (a 600 config stays
+        // 600); a new one gets the local file's rwx bits (scripts stay
+        // runnable) where the local system has them. Best effort.
+        let replaced = opts.overwrite && self.inner.try_exists(remote).await?;
+        let existing = if replaced {
+            self.inner
+                .metadata(remote)
+                .await
+                .ok()
+                .and_then(|m| m.permissions)
+        } else {
+            None
+        };
+        if let Some(mode) = existing.or_else(|| local_mode(local)) {
+            let _ = self.set_mode(&tmp, mode & 0o7777).await;
+        }
         // SFTP v3 rename fails if the target exists. Replacing is
         // remove-then-rename, so not atomic (posix-rename@openssh.com is a
         // possible improvement).
-        if opts.overwrite && self.inner.try_exists(remote).await? {
+        if replaced {
             self.inner.remove_file(remote).await?;
         }
         if let Err(e) = self.inner.rename(&tmp, remote).await {

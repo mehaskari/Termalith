@@ -834,6 +834,62 @@ async fn sftp_edit_reads_replaces_and_detects_conflicts() {
     sess.disconnect().await.unwrap();
 }
 
+/// A new upload carries the local rwx bits; a replaced file keeps its own.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_upload_keeps_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sshd_or_skip!(SshdConfig::default());
+    let sess = connect_trusted(&s).await;
+    let sftp = sess.sftp().await.unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let never = CancellationToken::new();
+    let mode = |p: std::path::PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+    let script = local_dir.path().join("run.sh");
+    std::fs::write(&script, b"#!/bin/sh\necho hi\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o750)).unwrap();
+    sftp.upload(
+        &script,
+        &s.remote("run.sh"),
+        TransferOptions::default(),
+        &never,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        mode(s.path("run.sh")),
+        0o750,
+        "a new file gets the local bits"
+    );
+
+    std::fs::write(s.path("app.conf"), b"old").unwrap();
+    std::fs::set_permissions(s.path("app.conf"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let local_conf = local_dir.path().join("app.conf");
+    std::fs::write(&local_conf, b"new").unwrap();
+    std::fs::set_permissions(&local_conf, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let overwrite = TransferOptions {
+        overwrite: true,
+        ..Default::default()
+    };
+    sftp.upload(
+        &local_conf,
+        &s.remote("app.conf"),
+        overwrite,
+        &never,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(s.path("app.conf")).unwrap(), b"new");
+    assert_eq!(
+        mode(s.path("app.conf")),
+        0o600,
+        "a replaced file keeps its own"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sftp_refuses_to_overwrite_unless_asked() {
     let s = sshd_or_skip!(SshdConfig::default());

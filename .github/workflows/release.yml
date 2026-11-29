@@ -108,6 +108,12 @@ jobs:
       - name: Install frontend dependencies
         run: corepack pnpm install --frozen-lockfile
 
+      # Built-in Unix commands for Windows (ADR-046): pinned, SHA-256 checked.
+      - name: Fetch Microsoft Coreutils (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/fetch-coreutils.ps1 -Arch ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+
       - name: Build installers
         if: runner.os != 'macOS'
         run: corepack pnpm --filter @termalith/desktop tauri build --bundles ${{ matrix.bundles }}

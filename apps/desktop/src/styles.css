@@ -3377,3 +3377,99 @@ kbd {
   padding: 10px 12px;
   white-space: pre;
 }
+
+/* ------------------------------------------------------------ high contrast
+   When the system asks for more contrast (macOS Increase contrast, Windows
+   contrast themes): stronger lines and text, thicker focus rings, and link
+   lights that differ by shape too (filled = connected, ring = connecting,
+   square = dropped). Forced colors (Windows) use the system palette. */
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: #6f8299;
+    --line-strong: #a9b8cb;
+    --muted: #c9d3e0;
+    --text: #ffffff;
+    --hover: #34445a;
+    --accent: #7db6ff;
+    --accent-soft: rgb(125 182 255 / 0.24);
+  }
+  :root[data-theme="light"] {
+    --line: #5d6a7c;
+    --line-strong: #3e4a5a;
+    --muted: #2e3846;
+    --text: #000000;
+    --hover: #dfe6ef;
+    --accent: #0b4fbf;
+    --accent-soft: rgb(11 79 191 / 0.14);
+  }
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline-width: 3px;
+    outline-offset: 2px;
+  }
+  .hint,
+  .setting-hint {
+    color: var(--muted);
+  }
+  .link-light {
+    width: 9px;
+    height: 9px;
+    box-shadow: none;
+  }
+  .link-light.up {
+    box-shadow: none;
+  }
+  .link-light.wait {
+    background: transparent;
+    border: 2px solid var(--led-wait);
+    box-shadow: none;
+    animation: none;
+  }
+  .link-light.down {
+    border-radius: 1px;
+    box-shadow: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .link-light {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
+  }
+  .link-light.up {
+    background: Highlight;
+  }
+  .link-light.wait {
+    background: Canvas;
+    border: 2px solid CanvasText;
+    animation: none;
+  }
+  .link-light.down {
+    border-radius: 1px;
+    background: CanvasText;
+  }
+  input.switch {
+    border: 1px solid ButtonText;
+  }
+  input.switch:checked {
+    background: Highlight;
+  }
+  input.switch::before {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+  .segmented button.on,
+  .settings-nav li button.active,
+  .rail-button.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .dialog {
+    border: 1px solid CanvasText;
+  }
+}

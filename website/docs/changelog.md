@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Clearer X server errors on Windows.** When the X server Termalith
+  starts stops at once, the message now includes its own reason (for
+  yserver, e.g. a missing Vulkan driver).
+
 - **File permissions over SFTP.** The file browser shows each entry's
   permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
   checkboxes or a number such as `755`.

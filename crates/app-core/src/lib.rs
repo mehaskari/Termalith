@@ -6,6 +6,7 @@ mod auth_prompts;
 mod connect;
 mod crash;
 mod desktops;
+mod diagnostics;
 mod error;
 mod files;
 mod filezilla;
@@ -41,6 +42,7 @@ pub use auth_prompts::{AuthPrompt, AuthPromptBroker, AuthPromptField};
 pub use connect::{ConnectRequest, Connected, Connector, LegacyChoice, PasswordInput};
 pub use crash::{CrashKind, CrashReport, CrashReports, MAX_REPORTS, panic_report};
 pub use desktops::{DesktopHub, DesktopInfo, DesktopLaunch, DesktopState};
+pub use diagnostics::{DiagnosticsInput, diagnostics_report, redact};
 pub use error::AppError;
 pub use files::{
     DroppedFile, DroppedFiles, LocalTree, LocalTreeFile, MAX_EDIT_BYTES, MAX_FOLDER_ENTRIES,

@@ -2,6 +2,7 @@ import { useState } from "react";
 import icon from "../assets/icon.png";
 import { type AppInfo, type UpdateInfo, checkForUpdates, isIpcError, openWebLink } from "../terminal/api";
 import { Dialog } from "./Dialog";
+import { DiagnosticsDialog } from "./DiagnosticsDialog";
 import { REPO, SITE } from "./project";
 
 /** Main open-source components (all MIT or MIT/Apache-2.0). */
@@ -60,6 +61,7 @@ function UpdateCheck() {
 
 /** Version, links and credits. */
 export function AboutDialog({ info, onClose }: { info: AppInfo | null; onClose: () => void }) {
+  const [diagnostics, setDiagnostics] = useState(false);
   return (
     <Dialog
       title="About Termalith"
@@ -92,6 +94,13 @@ export function AboutDialog({ info, onClose }: { info: AppInfo | null; onClose: 
           <Link href={`${REPO}/issues`}>Report a problem</Link>
           <Link href={`${REPO}/security`}>Security</Link>
         </p>
+        <p>
+          <button type="button" onClick={() => setDiagnostics(true)}>
+            Diagnostic report…
+          </button>{" "}
+          <span className="hint">to attach to a bug report, with secrets removed</span>
+        </p>
+        {diagnostics && <DiagnosticsDialog onClose={() => setDiagnostics(false)} />}
         <details>
           <summary>Open-source components</summary>
           <ul className="about-components">

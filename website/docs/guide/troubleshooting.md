@@ -110,5 +110,18 @@ the crash folder ([Where your data is](passwords-and-data.md#where-your-data-is)
 at most 20) until you dismiss them. If the window itself hits an error, a
 recovery screen offers **Reload**.
 
+## Diagnostic report
+
+**About → Diagnostic report…** collects what helps with a bug report: the
+Termalith version and system, whether the password store, master password
+and SSH agent are in use, your settings (on/off and numbers only), how many
+sessions of each type you have, and the newest error reports. It never
+includes session names, host names or user names, and it removes passwords,
+private keys, tokens, IP addresses, `user@host` and e-mail addresses, host
+names and your home folder from the error texts. Read it in the window, then
+**Copy** it or **Save to file** (in the logs folder). Nothing is sent
+automatically.
+
 Still stuck? [Open an issue](https://github.com/mehaskari/Termalith/issues)
-with your system, Termalith version (in About) and what you tried.
+with your system, Termalith version (in About), what you tried and, if you
+like, the diagnostic report.

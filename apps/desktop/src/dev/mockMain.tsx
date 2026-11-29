@@ -433,6 +433,10 @@ mockIPC(
       case "proxy_password_set":
         mockProxyPassword = a.password !== null;
         return null;
+      case "diagnostics_report":
+        return "Termalith diagnostic report\nGenerated: 2026-11-29 10:00 UTC\n\nVersion: 0.6.1 (mock)\nSystem: macos aarch64\nPortable mode: off\nPassword store: available\nMaster password: off\nSSH agent: found\n\nSessions: 14 (ftp 1, ftps 1, rdp 2, s3 1, ssh 7, telnet 1, vnc 1)\n\nError reports: none\n";
+      case "diagnostics_save":
+        return "/Users/[user]/Documents/Termalith Logs/diagnostics-2026-11-29.txt";
       case "app_set_quit_guard":
         return undefined;
       case "app_quit":

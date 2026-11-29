@@ -5,6 +5,7 @@
 mod command_lists;
 mod crash;
 mod desktop;
+mod diagnostics;
 mod error;
 mod files;
 mod keys;
@@ -152,6 +153,8 @@ pub fn run() {
             links::open_web_link,
             links::open_local_network_settings,
             links::app_restart,
+            diagnostics::diagnostics_report,
+            diagnostics::diagnostics_save,
             quit::app_set_quit_guard,
             quit::app_quit,
             crash::crash_reports,

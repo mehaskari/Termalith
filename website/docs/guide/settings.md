@@ -40,7 +40,7 @@ height and cursor before you save.
 | **Right-click pastes** | Right-click in a terminal pastes instead of opening a menu. |
 | **Warn before risky pastes** | On by default. Shows the text first when it has several lines, ends with a line break, pipes a download into a shell, or contains invisible or control characters ([details](terminals.md#find-copy-and-links)). |
 | **Ask before closing a connected tab** | Off by default. When on, closing a tab whose SSH, Telnet, serial, file or desktop connection is open (with ×, the tab menu or the shortcut) asks first. Closing the main window or quitting Termalith (⌘Q, *Quit*) while connections are open asks too. Local terminals and dropped connections close at once. |
-| **Unix commands in PowerShell and cmd** | Windows only, off by default. New local PowerShell and cmd terminals get the Unix commands (`ls`, `grep`, `cat`, `wc`…) of an installed Microsoft Coreutils (`winget install Microsoft.Coreutils`), Git for Windows or MSYS2; the row shows which one was found. Microsoft Coreutils goes before Windows' own commands (as its installer does), the others after them, so `find`, `sort` and `more` stay Windows'. Only Termalith's terminals change, not the system PATH. |
+| **Unix commands in PowerShell and cmd** | Windows only, off by default. New local PowerShell and cmd terminals get Unix commands (`ls`, `grep`, `cat`, `wc`… about 75). The Windows installers include Microsoft Coreutils (MIT), so nothing needs installing; an installed Microsoft Coreutils (`winget install Microsoft.Coreutils`, kept up to date by winget) is used instead when present, and Git for Windows or MSYS2 when neither is there. The row shows which one is used. Microsoft Coreutils goes before Windows' own commands (as its installer does; its `find` and `sort` are compatible), Git and MSYS2 after them. Only Termalith's terminals change, not the system PATH. |
 | **Log every new terminal** | Writes every new terminal's output to *Documents/Termalith Logs* as plain text. Logs may contain sensitive output. |
 
 ## Keyword colors
@@ -55,6 +55,7 @@ height and cursor before you save.
 | Setting | What it does |
 |---|---|
 | **Reconnect automatically** | When an SSH connection drops, Termalith reconnects after 5 seconds, with a Cancel button. |
+| **SSH keepalive** | A small message on idle SSH connections every 15 s to 5 minutes (default 30 s), so firewalls and NAT routers do not drop them; three unanswered ones end a dead connection, and *Reconnect automatically* takes over. *Off* sends none. Applies to new connections, jump hosts included. |
 | **Show RDP and VNC inside Termalith** | Experimental. Opens desktops in a tab instead of the installed client ([Remote desktop](remote-desktop.md)). |
 | **Server monitor under SSH terminals** | CPU, load, memory, disk and network of Linux, macOS and FreeBSD servers, refreshed every 3 seconds by a read-only command. |
 

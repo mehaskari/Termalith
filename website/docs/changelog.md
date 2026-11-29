@@ -6,6 +6,22 @@
   permissions on the server, and a new file gets the local file's (macOS
   and Linux), so scripts stay runnable.
 
+- **This computer** in Tools lists your network interfaces and addresses
+  (IPv4 and IPv6 with prefix). The LAN scan now starts with your real
+  subnet instead of always guessing /24.
+
+- **SSH keepalive setting.** *Settings → Connections → SSH keepalive*
+  sets how often idle SSH connections send a keepalive (15 s to 5
+  minutes, or off; 30 s as before).
+
+- **High contrast.** With the system's increased-contrast option (macOS) or
+  a contrast theme (Windows), lines, text and focus rings get stronger and
+  connection lights differ by shape too.
+
+- **Database backup before updates.** When a new version changes the
+  database's layout, the old database is first copied next to it
+  (`termalith.db.v<N>.bak`, the newest three are kept).
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first
@@ -26,10 +42,17 @@
   or save it to a file. Nothing is sent automatically.
 
 - **Unix commands in Windows terminals.** *Settings → Terminal → Unix
-  commands in PowerShell and cmd* adds the commands of an installed
-  Microsoft Coreutils, Git for Windows or MSYS2 (`ls`, `grep`, `cat`…) to
-  Termalith's local PowerShell and cmd terminals, without changing the
-  system PATH.
+  commands in PowerShell and cmd* gives Termalith's local PowerShell and
+  cmd terminals about 75 Unix commands (`ls`, `grep`, `cat`…) from the
+  Microsoft Coreutils now included in the Windows installers (MIT), or from
+  an installed Microsoft Coreutils, Git for Windows or MSYS2, without
+  changing the system PATH.
+
+- **Built-in X server on Windows.** The Windows installers include yserver
+  (MIT): sessions with *Forward X11* now work without installing anything
+  (Windows 11 with a Vulkan 1.3 graphics driver). An installed VcXsrv or
+  Xming is still preferred. Termalith now checks that the X server it
+  starts accepts its access cookie.
 
 ## 0.6.1 (2026-11-26)
 

@@ -8,6 +8,8 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Local interfaces and addresses (MIT OR BSD-3-Clause).
+if-addrs = "0.15"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

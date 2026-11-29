@@ -81,18 +81,21 @@ WSL) in tabs and up to 2×2 split panes; broadcast typing to several
 terminals, or to a whole folder of sessions opened side by side; move a
 tab to its own window; snippets with `{{variables}}`; macros; session
 logs; find; keyword colors; color schemes and per-session fonts and
-colors; command palette (type `ssh me@host` to connect without saving).
+colors; command palette (type `ssh me@host` to connect without saving);
+on Windows, Unix commands (`ls`, `grep`…) in PowerShell and cmd from the
+bundled Microsoft Coreutils.
 [Guide](https://mehaskari.github.io/Termalith/guide/terminals/)
 
 **SSH** — password, private key, ssh-agent and one-time codes; strict host
 keys; jump hosts; SOCKS5/HTTP proxy; tunnels (`-L`, `-R`, `-D`); X11 and
-agent forwarding (opt-in; on Windows an installed VcXsrv or Xming is started
-for you); automatic reconnect; Mosh; SSH key manager;
-optional server monitor (CPU, memory, disk, network).
+agent forwarding (opt-in; on Windows the built-in yserver, or an installed
+VcXsrv or Xming, is started for you); automatic reconnect; Mosh; SSH key manager; old switches and
+routers (SHA-1 key exchange, CBC) after you allow it; optional server
+monitor (CPU, memory, disk, network).
 [Guide](https://mehaskari.github.io/Termalith/guide/ssh/)
 
-**Files** — SFTP panel next to the terminal or as its own tab; FTP and FTPS
-(certificate pinned); S3 and S3-compatible object storage (MinIO, R2, B2); drag-and-drop upload of files and folders; transfer
+**Files** — SFTP panel next to the terminal or as its own tab; FTP and FTPS,
+explicit or implicit (certificate pinned); S3 and S3-compatible object storage (MinIO, R2, B2); drag-and-drop upload of files and folders; transfer
 queue with retry; edit remote files with conflict detection; side-by-side
 compare; the panel can follow the terminal's folder; browse as root
 through `sudo`.
@@ -103,12 +106,15 @@ Retina, text clipboard both ways) or in your installed client, optionally
 through an SSH tunnel; RDP certificates checked like SSH host keys.
 [Guide](https://mehaskari.github.io/Termalith/guide/remote-desktop/)
 
-**And** — serial consoles, Telnet (through a jump host if you like), ping,
+**And** — serial consoles, Telnet with automatic login (through a jump host
+if you like), ping,
 traceroute, port check and scan, LAN scan, bandwidth test (iperf3), DNS
 lookup, subnet calculator, Wake-on-LAN, built-in TFTP, HTTP and FTP file
 servers; folders, favorites, tags, search and session icons; session files
-shared with a team; import from MobaXterm and `~/.ssh/config`; master password; portable mode on a USB stick; keyboard
-navigation and screen-reader labels.
+shared with a team; import from MobaXterm, PuTTY, FileZilla and
+`~/.ssh/config`; master password with lock when idle; portable mode on a
+USB stick; a diagnostic report with secrets removed for bug reports;
+keyboard navigation and screen-reader labels.
 [All topics](https://mehaskari.github.io/Termalith/guide/)
 
 <table>
@@ -123,8 +129,7 @@ navigation and screen-reader labels.
 </table>
 
 **Not yet:** code-signed installers, installing updates by itself (it tells
-you when one is out), sound and file clipboard in embedded RDP, a bundled X
-server on Windows. Coming from
+you when one is out), sound and file clipboard in embedded RDP. Coming from
 MobaXterm? See [what maps where](https://mehaskari.github.io/Termalith/guide/mobaxterm/).
 
 ## Privacy and security

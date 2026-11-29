@@ -15,6 +15,8 @@ const COMPONENTS: Array<[string, string]> = [
   ["rusqlite / SQLite", "MIT / public domain"],
   ["keyring", "MIT / Apache-2.0"],
   ["serialport", "MPL-2.0"],
+  ["Microsoft Coreutils (Windows)", "MIT"],
+  ["yserver (Windows X server)", "MIT"],
 ];
 
 function Link({ href, children }: { href: string; children: string }) {

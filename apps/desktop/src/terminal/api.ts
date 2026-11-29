@@ -404,6 +404,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lineHeight: 100,
   confirmClose: false,
   unixTools: false,
+  sshKeepaliveSeconds: 30,
 };
 
 export const getSettings = () => invoke<Settings>("settings_get");
@@ -577,6 +578,17 @@ export interface LanHost {
 
 /** This computer's subnet as a /24 guess, or null. */
 export const localSubnet = () => invoke<string | null>("net_local_subnet");
+/** One address of one of this computer's interfaces. */
+export interface NetAddress {
+  interface: string;
+  address: string;
+  prefix: number;
+  ipv6: boolean;
+  loopback: boolean;
+  linkLocal: boolean;
+}
+/** This computer's interfaces and addresses (read locally). */
+export const netInterfaces = () => invoke<NetAddress[]>("net_interfaces");
 
 /** Scans an IPv4 subnet (/22 to /30); cancel with `cancelProbe`. */
 export function startLanScan(

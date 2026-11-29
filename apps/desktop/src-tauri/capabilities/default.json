@@ -37,6 +37,7 @@
     "allow-net-scan-start",
     "allow-net-bandwidth-start",
     "allow-net-local-subnet",
+    "allow-net-interfaces",
     "allow-net-lan-scan-start",
     "allow-net-wake",
     "allow-ssh-open",

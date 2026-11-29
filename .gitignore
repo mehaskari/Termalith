@@ -18,3 +18,9 @@ apps/desktop/src-tauri/gen/
 # Local knowledge graph (graphify); rebuilt on demand, never published.
 graphify-out/
 .graphify*/
+
+# Microsoft Coreutils, fetched only for Windows release builds (ADR-046).
+apps/desktop/src-tauri/resources/unix-tools/coreutils.exe
+# yserver, fetched only for Windows release builds (ADR-047).
+apps/desktop/src-tauri/resources/x-server/*
+!apps/desktop/src-tauri/resources/x-server/README-termalith.txt

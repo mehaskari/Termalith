@@ -364,6 +364,35 @@ jobs:
           $env:TERMALITH_TEST_YSERVER = Join-Path $dest 'yserver.exe'
           cargo test -p app-core --test x_server_windows -- --nocapture
 
+      # Experiment: yserver on Mesa's software Vulkan (lavapipe), since the
+      # runners have no GPU. Mesa is a test-only download (MIT, pinned).
+      - name: Built-in X server on software Vulkan (Windows x64, experiment)
+        if: ${{ !cancelled() && runner.os == 'Windows' && runner.arch == 'X64' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Write-Host "Windows: $([Environment]::OSVersion.VersionString), build $([Environment]::OSVersion.Version.Build)"
+          Write-Host "vulkan-1.dll in System32: $(Test-Path "$env:windir\System32\vulkan-1.dll")"
+          $mesa = Join-Path $env:RUNNER_TEMP 'mesa.7z'
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z -OutFile $mesa -UseBasicParsing
+          $hash = (Get-FileHash -Algorithm SHA256 $mesa).Hash.ToLowerInvariant()
+          if ($hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') { throw "Mesa hash $hash" }
+          $out = Join-Path $env:RUNNER_TEMP 'mesa'
+          7z x $mesa "-o$out" -y | Out-Null
+          Get-ChildItem -Recurse $out -Include 'vulkan*.dll','*icd*.json' | ForEach-Object { Write-Host $_.FullName }
+          $icd = Get-ChildItem -Recurse "$out\x64" -Filter 'lvp_icd*.json' | Select-Object -First 1
+          if (-not $icd) { throw 'no lavapipe ICD in the archive' }
+          $env:VK_DRIVER_FILES = $icd.FullName
+          $env:VK_ICD_FILENAMES = $icd.FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'x-server'
+          # The Vulkan loader: from the system if present, else Mesa's archive.
+          $loader = Get-ChildItem -Recurse $out -Filter 'vulkan-1.dll' | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not (Test-Path "$env:windir\System32\vulkan-1.dll") -and $loader) { Copy-Item $loader.FullName $dest }
+          Write-Host "loader next to yserver: $(Test-Path (Join-Path $dest 'vulkan-1.dll'))"
+          $env:TERMALITH_TEST_YSERVER = Join-Path $dest 'yserver.exe'
+          $env:TERMALITH_REQUIRE_YSERVER = '1'
+          cargo test -p app-core --test x_server_windows -- --nocapture
+
       - name: Smoke test (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Uploads keep permissions.** Over SFTP a replaced file keeps its
+  permissions on the server, and a new file gets the local file's (macOS
+  and Linux), so scripts stay runnable.
+
 - **Telnet logs in automatically.** Tick *Log in automatically* in a Telnet
   session with a user name: Termalith types the user name and password at
   the device's `Username:` and `Password:` prompts, once, within the first

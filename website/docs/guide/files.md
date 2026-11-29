@@ -105,6 +105,12 @@ in a file browser tab.
   can be deleted.
 - S3 connects directly; the proxy setting does not apply yet.
 
+Over SFTP an upload keeps permissions sensibly: a file that replaces one
+on the server keeps the server file's permissions (a `600` configuration
+stays `600`), and a new file gets the local file's read, write and run bits
+on macOS and Linux (a script stays runnable). Files from Windows get the
+server's default.
+
 ## FTP and FTPS
 
 - **FTPS** uses explicit TLS on the FTP port (`AUTH TLS`, port 21). Tick

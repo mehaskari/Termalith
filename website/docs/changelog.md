@@ -6,6 +6,10 @@
   permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
   checkboxes or a number such as `755`.
 
+- **SSH keepalive setting.** *Settings → Connections → SSH keepalive*
+  sets how often idle SSH connections send a keepalive (15 s to 5
+  minutes, or off; 30 s as before).
+
 - **High contrast.** With the system's increased-contrast option (macOS) or
   a contrast theme (Windows), lines, text and focus rings get stronger and
   connection lights differ by shape too.

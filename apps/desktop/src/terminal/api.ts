@@ -404,6 +404,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lineHeight: 100,
   confirmClose: false,
   unixTools: false,
+  sshKeepaliveSeconds: 30,
 };
 
 export const getSettings = () => invoke<Settings>("settings_get");

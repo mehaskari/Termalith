@@ -59,6 +59,11 @@ pub enum ConnectRequest {
     },
 }
 
+/// The keepalive interval for a setting in seconds (0 = off).
+pub fn keepalive_interval(seconds: u16) -> Option<Duration> {
+    (seconds > 0).then(|| Duration::from_secs(u64::from(seconds)))
+}
+
 pub struct Connector {
     pub sessions: Arc<SessionStore>,
     pub secrets: Arc<dyn SecretStore>,
@@ -380,6 +385,9 @@ impl Connector {
         let mut opts = ConnectOptions::new(Arc::clone(&self.known_hosts), self.broker.clone());
         opts.timeout = self.timeout;
         opts.kbd = self.kbd.clone();
+        // Settings → Connections → SSH keepalive (also for jump hosts).
+        let keepalive = self.sessions.settings()?.ssh_keepalive_seconds;
+        opts.keepalive = keepalive_interval(keepalive);
         // Each hop by its own session's choice (a jump host has its own).
         opts.legacy_algorithms = input.legacy_ssh;
         // Only the host the user connects to, never a jump host.

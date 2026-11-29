@@ -18,6 +18,8 @@ interface ChannelLike {
 
 const enc = new TextEncoder();
 const sessions = new Map<string, SessionRecord>();
+/** Permissions changed in the mock file browser. */
+const modes = new Map<string, number>();
 const outputs = new Map<number, { ch: ChannelLike; index: number }>();
 const hostKeyWaiters = new Map<number, (a: HostKeyAnswer) => void>();
 const trustedHosts = new Set<string>();
@@ -792,7 +794,11 @@ mockIPC(
       case "sftp_list": {
         const list = remoteFiles[a.path as string];
         if (!list) throw { code: "sftp_error", message: `No such directory: ${a.path}` };
-        return list.map((e) => ({ ...e, modified: 1_790_000_000, permissions: 0o644 }));
+        return list.map((e) => ({
+          ...e,
+          modified: 1_790_000_000,
+          permissions: modes.get(`${a.path}/${e.name}`) ?? (e.kind === "dir" ? 0o755 : 0o644),
+        }));
       }
       case "sftp_download": {
         const size = (a.size as number | null) ?? (a.folder ? 250_000 : 1000);
@@ -816,6 +822,9 @@ mockIPC(
         remoteFiles[`${a.dir}/${a.name}`] = [];
         return null;
       }
+      case "sftp_chmod":
+        modes.set(`${a.dir}/${a.name}`, a.mode as number);
+        return null;
       case "sftp_rename": {
         const list = remoteFiles[a.dir as string] ?? [];
         if (list.some((e) => e.name === a.to)) throw { code: "destination_exists", message: `destination already exists: ${a.dir}/${a.to}` };

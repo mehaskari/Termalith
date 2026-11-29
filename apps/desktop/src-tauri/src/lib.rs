@@ -236,6 +236,7 @@ pub fn run() {
             files::sftp_save_text,
             files::sftp_mkdir,
             files::sftp_rename,
+            files::sftp_chmod,
             files::sftp_delete,
             ssh::known_host_forget,
         ])

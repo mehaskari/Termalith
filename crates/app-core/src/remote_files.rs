@@ -273,6 +273,20 @@ impl RemoteFiles {
         }
     }
 
+    /// Sets the Unix permission bits (`0o7777` at most). SFTP only: FTP and
+    /// S3 have no standard way to change them.
+    pub async fn set_mode(&self, remote: &str, mode: u32) -> Result<(), SshError> {
+        if mode > 0o7777 {
+            return Err(SshError::Remote(format!("not a permission mode: {mode:o}")));
+        }
+        match self {
+            Self::Sftp(c) => c.set_mode(remote, mode).await,
+            Self::Ftp(_) | Self::S3(_) => Err(SshError::Remote(
+                "permissions can only be changed over SFTP".into(),
+            )),
+        }
+    }
+
     pub async fn delete(&self, remote: &str) -> Result<(), SshError> {
         match self {
             Self::Sftp(c) => c.delete(remote).await,

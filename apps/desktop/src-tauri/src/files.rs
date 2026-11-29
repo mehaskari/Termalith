@@ -253,6 +253,26 @@ pub async fn sftp_rename(
         .await?)
 }
 
+/// Sets the permission bits of `name` in `dir` (SFTP; `mode` is at most
+/// 0o7777: read, write and run for owner, group and others, plus setuid,
+/// setgid and sticky).
+#[tauri::command]
+pub async fn sftp_chmod(
+    state: State<'_, AppState>,
+    terminal_id: u64,
+    dir: String,
+    name: String,
+    mode: u32,
+) -> Result<(), IpcError> {
+    let path = remote_join(&dir, safe_file_name(&name)?);
+    Ok(state
+        .hub
+        .files(terminal_id)
+        .await?
+        .set_mode(&path, mode)
+        .await?)
+}
+
 /// Deletes a file, symlink or empty folder `name` in `dir`.
 #[tauri::command]
 pub async fn sftp_delete(

@@ -6,6 +6,11 @@
   starts stops at once, the message now includes its own reason (for
   yserver, e.g. a missing Vulkan driver).
 
+- **Faster session list with thousands of sessions.** Sorting is about 25×
+  faster, long lists appear in steps instead of all at once, typing in the
+  search box no longer waits for the list, and each row draws its action
+  buttons only when you point at it or focus it.
+
 - **File permissions over SFTP.** The file browser shows each entry's
   permissions (`rwxr-xr-x`) and **⋯ → Permissions…** changes them with
   checkboxes or a number such as `755`.

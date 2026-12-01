@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-01)
 
 - **Clearer X server errors on Windows.** When the X server Termalith
   starts stops at once, the message now includes its own reason (for

@@ -93,8 +93,9 @@ make sure it can read its certificate (`sudo adduser xrdp ssl-cert`), set
 **X11 windows do not appear.** On macOS install and start XQuartz (log out
 and in once after installing). On Windows Termalith starts its built-in
 yserver; if the message says it could not start (it needs Windows 11 and a
-Vulkan 1.3 graphics driver, which some virtual machines lack), install
-VcXsrv, which Termalith then starts instead. Tick *Forward X11* in the
+Vulkan 1.3 graphics driver, which some virtual machines lack; the message
+quotes the X server's own reason, e.g. "No Vulkan driver"), install VcXsrv,
+which Termalith then starts instead. Tick *Forward X11* in the
 session, and make sure the server allows it (`X11Forwarding yes` in
 `sshd_config`) and has `xauth` installed.
 

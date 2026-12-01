@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Clearer X server errors on Windows.** When the X server Termalith
+  starts stops at once, the message now includes its own reason (for
+  yserver, e.g. a missing Vulkan driver).
+
 - **Faster session list with thousands of sessions.** Sorting is about 25×
   faster, long lists appear in steps instead of all at once, typing in the
   search box no longer waits for the list, and each row draws its action

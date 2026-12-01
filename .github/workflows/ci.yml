@@ -353,14 +353,31 @@ jobs:
           cargo test -p terminal-pty --test unix_tools_windows -- --nocapture
 
       # The built-in yserver (ADR-047): pinned download, start on :0 with
-      # Termalith's cookie. It needs Vulkan 1.3; the runners have no GPU, so
-      # the result is reported, not required.
+      # Termalith's cookie, any other cookie refused. The runners have no
+      # GPU, so x64 gets Mesa's software Vulkan (lavapipe, MIT, test-only,
+      # pinned), registered in the registry because the elevated runner's
+      # Vulkan loader ignores VK_DRIVER_FILES; there it is required. Mesa has
+      # no ARM64 build, so ARM64 only reports.
       - name: Built-in X server (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $dest = Join-Path $env:RUNNER_TEMP 'x-server'
           ./scripts/fetch-yserver.ps1 -Arch ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }} -Dest $dest
+          if ('${{ runner.arch }}' -eq 'X64') {
+            $mesa = Join-Path $env:RUNNER_TEMP 'mesa.7z'
+            Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z -OutFile $mesa -UseBasicParsing
+            $hash = (Get-FileHash -Algorithm SHA256 $mesa).Hash.ToLowerInvariant()
+            if ($hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') { throw "Mesa hash $hash" }
+            $out = Join-Path $env:RUNNER_TEMP 'mesa'
+            7z x $mesa "-o$out" -y | Out-Null
+            $icd = Get-ChildItem -Recurse "$out\x64" -Filter 'lvp_icd*.json' | Select-Object -First 1
+            if (-not $icd) { throw 'no lavapipe ICD in the Mesa archive' }
+            $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -Path $key -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+            $env:TERMALITH_REQUIRE_YSERVER = '1'
+          }
           $env:TERMALITH_TEST_YSERVER = Join-Path $dest 'yserver.exe'
           cargo test -p app-core --test x_server_windows -- --nocapture
 

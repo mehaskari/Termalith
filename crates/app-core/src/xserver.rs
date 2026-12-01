@@ -277,20 +277,51 @@ impl LocalXServer {
     }
 }
 
+/// The last error line an X server wrote, without its timestamp and
+/// module prefix, and capped in length.
+pub fn last_error(log: &str) -> Option<String> {
+    let line = log
+        .lines()
+        .rev()
+        .find(|l| l.contains("ERROR") || l.to_ascii_lowercase().contains("error"))?;
+    // "[time ERROR module] message" or "ERROR: message": keep the message.
+    let message = line
+        .split_once("] ")
+        .map_or(line, |(_, m)| m)
+        .trim_start_matches("ERROR")
+        .trim_start_matches(':')
+        .trim();
+    let message = message.strip_prefix("yserver: ").unwrap_or(message);
+    let capped: String = message
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(240)
+        .collect();
+    (!capped.is_empty()).then_some(capped)
+}
+
 /// Starts `program` on :0 with `auth` and waits until it accepts `cookie`.
 fn start(program: &XServerProgram, auth: &Path, cookie: &[u8]) -> Result<Child, String> {
+    // Its error output goes to a log next to the auth file, so a failure
+    // can say why (e.g. yserver's "No Vulkan driver").
+    let log = auth.with_file_name("termalith-x11.log");
+    let stderr = std::fs::File::create(&log).map_or_else(|_| Stdio::null(), Stdio::from);
     let mut child = Command::new(&program.path)
         .args(arguments(program, auth))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .spawn()
         .map_err(|e| format!("could not start: {e}"))?;
+    let why = |what: &str| match last_error(&std::fs::read_to_string(&log).unwrap_or_default()) {
+        Some(line) => format!("{what}: {line}"),
+        None => what.to_owned(),
+    };
     let deadline = Instant::now() + Duration::from_secs(10);
     let addr = SocketAddr::from(([127, 0, 0, 1], DISPLAY_PORT));
     loop {
         if !matches!(child.try_wait(), Ok(None)) {
-            return Err("stopped right after starting".into());
+            return Err(why("stopped right after starting"));
         }
         if display_open() {
             break;
@@ -361,6 +392,25 @@ mod tests {
         assert_eq!(&bytes[9..27], b"MIT-MAGIC-COOKIE-1");
         assert_eq!(&bytes[27..29], &[0, 16]);
         assert_eq!(&bytes[29..], &cookie);
+    }
+
+    #[test]
+    fn a_failure_names_the_servers_last_error() {
+        let log = "[2026-11-29T21:02:37Z INFO  yserver::startup] yserver: startup\n\
+                   [2026-11-29T21:02:37Z ERROR yserver::surface::server] yserver: vulkan: required Vulkan extension VK_KHR_surface is not available\n\
+                   [2026-11-29T21:02:37Z ERROR yserver] yserver: vulkan: No Vulkan driver\n";
+        assert_eq!(last_error(log).as_deref(), Some("vulkan: No Vulkan driver"));
+        assert_eq!(
+            last_error("Fatal server error: no screens\n").as_deref(),
+            Some("Fatal server error: no screens")
+        );
+        assert_eq!(last_error("all fine\n"), None);
+        assert!(
+            last_error(&format!("ERROR {}", "x".repeat(1000)))
+                .unwrap()
+                .len()
+                <= 240
+        );
     }
 
     #[test]

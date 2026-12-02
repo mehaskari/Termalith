@@ -3473,3 +3473,16 @@ kbd {
     border: 1px solid CanvasText;
   }
 }
+
+/* Import result: every entry that was left out, with its reason */
+.import-notes {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 12px 8px 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.5;
+}

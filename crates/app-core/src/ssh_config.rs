@@ -271,10 +271,18 @@ pub fn import_candidates(
     candidates: &[ImportCandidate],
     selected: &[String],
 ) -> Result<ImportReport, AppError> {
-    let existing: Vec<String> = store
+    // A session already there: same name in the same folder (the same
+    // name in another folder is a different device).
+    let key = |name: &str, folder: Option<&str>| {
+        (
+            name.to_lowercase(),
+            folder.map(str::to_lowercase).unwrap_or_default(),
+        )
+    };
+    let existing: Vec<(String, String)> = store
         .list()?
         .into_iter()
-        .map(|s| s.input.name.to_lowercase())
+        .map(|s| key(&s.input.name, s.input.folder.as_deref()))
         .collect();
     let mut report = ImportReport::default();
     let mut created = Vec::new();
@@ -282,7 +290,7 @@ pub fn import_candidates(
         if !selected.is_empty() && !selected.iter().any(|s| s == &c.alias) {
             continue;
         }
-        if existing.contains(&c.alias.to_lowercase()) {
+        if existing.contains(&key(&c.input.name, c.input.folder.as_deref())) {
             report.skipped.push(c.alias.clone());
             continue;
         }

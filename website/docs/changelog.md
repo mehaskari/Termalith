@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: MobaXterm import missed sessions.** Sessions with a custom
+  icon were taken for unsupported types, the same name in another folder
+  was dropped as a duplicate, and SSH sessions without a user name were
+  refused. Now the session type is read from the right field, names are
+  unique per folder, SSH sessions without a user get your computer's user
+  name, `<default>` is not taken as a user name, subfolders are nested,
+  and SFTP and FTP sessions are imported too.
+
 ## 0.7.0 (2026-12-01)
 
 - **Clearer X server errors on Windows.** When the X server Termalith

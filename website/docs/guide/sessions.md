@@ -126,8 +126,12 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
 - **Import sessions (JSON, MobaXterm, PuTTY, FileZilla)…** accepts a
   Termalith export, the contents of a MobaXterm `.mxtsessions` file (in
   MobaXterm: right-click *User sessions* and export all sessions to a file),
-  PuTTY sessions or FileZilla sites. SSH, RDP, VNC and Telnet sessions from MobaXterm come with their
-  folders; other kinds are listed as not imported.
+  PuTTY sessions or FileZilla sites. SSH, SFTP, Telnet, RDP, VNC and FTP
+  sessions from MobaXterm come with their folders and subfolders, whatever
+  icon they have; the same name in different folders gives one session per
+  folder. An SSH session without a user name gets your computer's user name
+  (listed after the import, so you can change it). Serial and other kinds
+  are listed as not imported.
 - **PuTTY:** on Windows run
   `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg`, open
   `putty.reg` in a text editor and paste its contents. SSH and Telnet

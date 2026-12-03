@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (2026-12-03)
 
 - **Fixed: MobaXterm import missed sessions.** Sessions with a custom
   icon were taken for unsupported types, the same name in another folder

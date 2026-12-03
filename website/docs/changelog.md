@@ -8,7 +8,8 @@
   refused. Now the session type is read from the right field, names are
   unique per folder, SSH sessions without a user get your computer's user
   name, `<default>` is not taken as a user name, subfolders are nested,
-  and SFTP and FTP sessions are imported too.
+  and SFTP and FTP sessions are imported too. Importing the same file again
+  adds only what is missing, also next to sessions from older imports.
 
 ## 0.7.0 (2026-12-01)
 

@@ -273,11 +273,17 @@ pub fn import_candidates(
 ) -> Result<ImportReport, AppError> {
     // A session already there: same name in the same folder (the same
     // name in another folder is a different device).
+    // Folders compare by their parts: "Prod / DB" (written by older
+    // imports) and "Prod/DB" are the same folder.
     let key = |name: &str, folder: Option<&str>| {
-        (
-            name.to_lowercase(),
-            folder.map(str::to_lowercase).unwrap_or_default(),
-        )
+        let folder = folder
+            .unwrap_or("")
+            .split('/')
+            .map(|p| p.trim().to_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
+        (name.to_lowercase(), folder)
     };
     let existing: Vec<(String, String)> = store
         .list()?

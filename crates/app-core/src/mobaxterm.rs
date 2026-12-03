@@ -295,4 +295,29 @@ console= #131#8%COM3%9600%#MobaFont#0# #-1
             .count();
         assert_eq!(webs, 2, "one per folder");
     }
+
+    #[test]
+    fn sessions_from_older_imports_are_not_imported_twice() {
+        // Before 0.7.1 subfolders were written "Prod / DB".
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut old = parse_mobaxterm_with(SAMPLE, "me").0[3].input.clone();
+        assert_eq!(old.name, "db primary");
+        old.folder = Some("Prod / DB".into());
+        store.create(&old).unwrap();
+        let r = import_mobaxterm(&store, SAMPLE).unwrap();
+        assert!(
+            r.skipped.iter().any(|s| s == "db primary"),
+            "{:?}",
+            r.skipped
+        );
+        assert_eq!(
+            store
+                .list()
+                .unwrap()
+                .iter()
+                .filter(|s| s.input.name == "db primary")
+                .count(),
+            1
+        );
+    }
 }

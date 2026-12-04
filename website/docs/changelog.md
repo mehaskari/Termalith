@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-05)
 
 - **Sort sessions by hand.** Drag a session above or below another one to
   set the order in its folder; **Sort by name** in the folder's menu goes

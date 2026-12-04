@@ -20,8 +20,10 @@ MSYS2), without changes to the system PATH.
 ## Tabs
 
 Every connection opens in a tab. Right-click a tab (or press
-<kbd>Shift</kbd>+<kbd>F10</kbd>) to **rename**, **duplicate**, **save its
-output** or close other tabs. <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>
+<kbd>Shift</kbd>+<kbd>F10</kbd>) to **reconnect**, **rename**,
+**duplicate**, **save its output** or close other tabs. **Reconnect** closes
+the connection and opens it again, also when it still looks connected but
+hangs (SSH, Telnet, Mosh, serial and file browser tabs). <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>
 opens the **command palette**, which searches tabs, sessions and actions.
 All shortcuts: [Keyboard shortcuts](shortcuts.md).
 

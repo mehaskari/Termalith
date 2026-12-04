@@ -617,8 +617,8 @@ impl SessionInput {
             if self.protocol != SessionProtocol::Ssh {
                 return Err(AppError::invalid("keepalive", "only for SSH sessions"));
             }
-            if k > 3600 {
-                return Err(AppError::invalid("keepalive", "at most 3600 seconds"));
+            if k != 0 && !(5..=crate::settings::MAX_SSH_KEEPALIVE_SECONDS).contains(&k) {
+                return Err(AppError::invalid("keepalive", "off, or 5 to 600 seconds"));
             }
         }
         if self.direct && self.protocol == SessionProtocol::Serial {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Transfers at once is a setting.** Settings → Connections → *File
+  transfers at once* (1–10, default 3).
+
 - **Export one folder.** A folder's menu has **Export folder…**: only that
   folder and its subfolders are exported (no passwords).
 

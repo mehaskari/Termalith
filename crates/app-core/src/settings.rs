@@ -154,6 +154,8 @@ pub struct Settings {
     /// and NAT from dropping idle connections and notices a dead one after
     /// three unanswered messages.
     pub ssh_keepalive_seconds: u16,
+    /// File transfers that run at the same time (1-10); the rest wait.
+    pub max_transfers: u8,
 }
 
 /// Longest SSH keepalive interval: ten minutes.
@@ -194,6 +196,7 @@ impl Default for Settings {
             confirm_close: false,
             unix_tools: false,
             ssh_keepalive_seconds: 30,
+            max_transfers: crate::transfers::MAX_CONCURRENT_TRANSFERS as u8,
         }
     }
 }
@@ -227,6 +230,9 @@ impl Settings {
             && !(5..=MAX_SSH_KEEPALIVE_SECONDS).contains(&self.ssh_keepalive_seconds)
         {
             return Err(AppError::invalid("keepalive", "off, or 5 to 600 seconds"));
+        }
+        if !(1..=crate::transfers::MAX_TRANSFER_LIMIT).contains(&self.max_transfers) {
+            return Err(AppError::invalid("transfers at once", "must be 1-10"));
         }
         if self.auto_lock_minutes > MAX_AUTO_LOCK_MINUTES {
             return Err(AppError::invalid(

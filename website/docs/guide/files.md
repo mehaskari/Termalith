@@ -29,7 +29,7 @@ description: Files in Termalith — the SFTP panel and file browser, FTP and FTP
   (the folder's total size is not known in advance). If a folder of that
   name is already in Downloads, the new one gets a number; **↻** after a
   failure keeps the files already downloaded.
-- Up to three transfers run at once. Connection errors are retried
+- Up to three transfers run at once (Settings → *File transfers at once*). Connection errors are retried
   automatically; a failed transfer has **Retry**.
 - **Pause and resume downloads:** **⏸** pauses a running download and
   **▶** continues it where it stopped, over SFTP, FTP and FTPS (also for

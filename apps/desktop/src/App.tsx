@@ -102,8 +102,10 @@ import { useShortcuts } from "./app/useShortcuts";
 import { useTabLifecycle } from "./app/useTabLifecycle";
 import { useConnections } from "./app/useConnections";
 import { usePasswordPrompts } from "./app/usePasswordPrompts";
+import { useUserPrompts } from "./app/useUserPrompts";
 import { useLegacyPrompts } from "./app/useLegacyPrompts";
 import { LegacyAlgorithmsDialog } from "./ui/LegacyAlgorithmsDialog";
+import { UserNameDialog } from "./ui/UserNameDialog";
 import { UpdateToast, dismissedVersion } from "./ui/UpdateToast";
 import { SessionIconGlyph } from "./ui/sessionIcons";
 import { Sidebar } from "./ui/Sidebar";
@@ -135,6 +137,7 @@ export function App() {
   const [sessionDialog, setSessionDialog] = useState<SessionDialogState | null>(null);
   const { passwordRequest, askPassword, answerPassword } = usePasswordPrompts();
   const { legacyRequest, askLegacy, answerLegacy } = useLegacyPrompts();
+  const { userRequest, askUser, answerUser } = useUserPrompts();
   const { hostKeyPrompt: currentPrompt, answerHostKey, authPrompt, answerAuth } = useConnectionPrompts();
   const [confirmDelete, setConfirmDelete] = useState<SessionRecord | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<Tab | null>(null);
@@ -304,12 +307,13 @@ export function App() {
   );
 
 
-  const { connect, openFilesTab, runDesktop, connectSaved } = useConnections({
+  const { connect, connectAs, openFilesTab, runDesktop, connectSaved } = useConnections({
     addTab,
     patchTab,
     renameTab,
     askPassword,
     askLegacy,
+    askUser,
     refresh,
     notify: setNotice,
     canSave,
@@ -694,6 +698,11 @@ export function App() {
         links={links}
         onOpenAndBroadcast={openAndBroadcast}
         onOpenFiles={openFilesTab}
+        onConnectAs={(s) => {
+          rememberRecent(s.id);
+          setRecent(readRecent());
+          void connectAs(s);
+        }}
         onEdit={(s) => setSessionDialog({ mode: "edit", session: s })}
         onDelete={setConfirmDelete}
         onForgetSecret={(s) =>
@@ -1085,6 +1094,9 @@ export function App() {
           onSubmit={submitSession}
           onCancel={() => setSessionDialog(null)}
         />
+      )}
+      {userRequest && !passwordRequest && !legacyRequest && (
+        <UserNameDialog key={userRequest.id} question={userRequest} onAnswer={answerUser} />
       )}
       {legacyRequest && !passwordRequest && (
         <LegacyAlgorithmsDialog key={legacyRequest.id} question={legacyRequest} onAnswer={answerLegacy} />

@@ -45,10 +45,22 @@ pub enum LegacyChoice {
     Always,
 }
 
+/// A user name typed when connecting to a saved SSH session: for one saved
+/// without a user name, or "Connect as…" another user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginAs {
+    pub username: String,
+    /// Save it as the session's user name after a successful login. Only
+    /// then may the session's saved password be used or a typed one saved.
+    pub remember: bool,
+}
+
 pub enum ConnectRequest {
     Saved {
         id: SessionId,
         secret: PasswordInput,
+        /// `None`: the session's own user name.
+        login_as: Option<LoginAs>,
     },
     Quick {
         host: String,
@@ -97,7 +109,11 @@ impl Connector {
         legacy: LegacyChoice,
     ) -> Result<Connected, AppError> {
         match req {
-            ConnectRequest::Saved { id, secret } => self.connect_saved(&id, secret, legacy).await,
+            ConnectRequest::Saved {
+                id,
+                secret,
+                login_as,
+            } => self.connect_saved(&id, secret, login_as, legacy).await,
             ConnectRequest::Quick {
                 host,
                 port,
@@ -129,6 +145,9 @@ impl Connector {
                     implicit_tls: false,
                 };
                 input.validate()?;
+                if input.username.is_empty() {
+                    return Err(AppError::invalid("username", "must not be empty"));
+                }
                 let typed = match secret {
                     PasswordInput::Provided { secret, .. } => Some(secret),
                     PasswordInput::None => None,
@@ -302,6 +321,7 @@ impl Connector {
         &self,
         id: &SessionId,
         secret: PasswordInput,
+        login_as: Option<LoginAs>,
         legacy: LegacyChoice,
     ) -> Result<Connected, AppError> {
         let mut rec = self.sessions.get(id)?;
@@ -312,14 +332,38 @@ impl Connector {
         if rec.input.protocol != SessionProtocol::Ssh {
             return Err(AppError::invalid("session", "not an SSH session"));
         }
+        // Another user than the saved one: the saved password belongs to
+        // the saved user, so it is neither used nor replaced (unless the new
+        // name is kept on the session).
+        let mut own_user = true;
+        let mut keep_user = None;
+        if let Some(login) = login_as {
+            let name = login.username.trim().to_owned();
+            if name != rec.input.username {
+                own_user = login.remember;
+                rec.input.username = name;
+                rec.input.validate()?;
+                if login.remember {
+                    keep_user = Some(rec.input.username.clone());
+                }
+            }
+        }
+        if rec.input.username.is_empty() {
+            return Err(AppError::UsernameRequired);
+        }
         let (typed, save) = match secret {
-            PasswordInput::Provided { secret, save } => (Some(secret), save),
+            PasswordInput::Provided { secret, save } => (Some(secret), save && own_user),
             PasswordInput::None => (None, false),
         };
-        let used_saved = typed.is_none() && rec.credential.is_some();
+        let credential = if own_user {
+            rec.credential.clone()
+        } else {
+            None
+        };
+        let used_saved = typed.is_none() && credential.is_some();
         let secret = match typed.clone() {
             Some(s) => Some(s),
-            None => self.saved_secret(rec.credential.clone()).await,
+            None => self.saved_secret(credential.clone()).await,
         };
         if matches!(rec.input.auth, AuthMethod::Password) && secret.is_none() {
             return Err(AppError::PasswordRequired);
@@ -336,8 +380,17 @@ impl Connector {
             Err(e) => return Err(e),
         };
 
-        let mut save_error = self.remember(id, rec.credential.clone(), typed, save).await;
-        // Like a password: kept only once a login worked.
+        let mut save_error = None;
+        // Like a password: kept only once a login worked, and first, so a
+        // saved password belongs to the saved user.
+        if let Some(user) = keep_user
+            && let Err(e) = self.sessions.set_username(id, &user)
+        {
+            save_error = Some(format!("the user name was not saved: {e}"));
+        }
+        if save_error.is_none() {
+            save_error = self.remember(id, credential, typed, save).await;
+        }
         if legacy == LegacyChoice::Always
             && !saved_legacy
             && let Err(e) = self.sessions.set_legacy_ssh(id, true)
@@ -345,9 +398,15 @@ impl Connector {
             save_error
                 .get_or_insert_with(|| format!("the legacy algorithms choice was not saved: {e}"));
         }
+        // Another user for this connection only: the tab says who.
+        let label = if own_user {
+            rec.input.name.clone()
+        } else {
+            format!("{}@{}", rec.input.username, rec.input.name)
+        };
         Ok(Connected {
             session: Arc::new(session),
-            label: rec.input.name.clone(),
+            label,
             save_error,
         })
     }
@@ -436,6 +495,12 @@ impl Connector {
                 other => other,
             })?;
             let name = rec.input.name.clone();
+            if rec.input.username.is_empty() {
+                return Err(AppError::invalid(
+                    "jump host",
+                    format!("{name} needs a saved user name"),
+                ));
+            }
             let secret = match &rec.credential {
                 Some(c) => self.load_secret(c.clone()).await?,
                 None => None,

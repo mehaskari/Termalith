@@ -18,6 +18,7 @@ import {
 } from "../terminal/api";
 import type { LegacyAnswer, LegacyQuestion } from "../ui/LegacyAlgorithmsDialog";
 import type { PasswordAnswer } from "../ui/PasswordDialog";
+import type { UserNameAnswer, UserNameQuestion } from "../ui/UserNameDialog";
 import { isFileStore, isFtp } from "../ui/sessionList";
 import type { Tab } from "./tabs";
 import type { PasswordQuestion } from "./usePasswordPrompts";
@@ -60,6 +61,8 @@ export function retryReason(e: IpcError, askedBefore: boolean, savedSecret: bool
   return e.code === "password_required" && savedSecret ? "savedRejected" : null;
 }
 
+export type LoginAs = UserNameAnswer;
+
 const cancelled = () => ({ code: "cancelled", message: "Connection cancelled" });
 
 /**
@@ -73,33 +76,43 @@ export function useConnections(deps: {
   renameTab: (key: number, title: string) => void;
   askPassword: (q: PasswordQuestion) => Promise<PasswordAnswer | null>;
   askLegacy: (q: LegacyQuestion) => Promise<LegacyAnswer | null>;
+  askUser: (q: UserNameQuestion) => Promise<UserNameAnswer | null>;
   /** Reloads the session list (a password was saved). */
   refresh: () => void;
   notify: (message: string) => void;
   canSave: boolean;
   embeddedDesktops: boolean;
 }) {
-  const { addTab, patchTab, renameTab, askPassword, askLegacy, refresh, notify, canSave, embeddedDesktops } = deps;
+  const { addTab, patchTab, renameTab, askPassword, askLegacy, askUser, refresh, notify, canSave, embeddedDesktops } =
+    deps;
 
   /**
    * Runs a login (`attempt`), asking for a password or key passphrase when
    * the backend needs one, or whether to allow old algorithms for an old
-   * device, and retrying; saving happens only after success.
+   * device, or for the user name of an SSH session saved without one, and
+   * retrying; saving happens only after success.
    */
   const withLogin = useCallback(
     async <T extends { saveError?: string | null },>(
       label: string,
       opts: LoginOptions,
-      attempt: (password: string | undefined, save: boolean, legacy: LegacyAnswer | undefined) => Promise<T>,
+      attempt: (
+        password: string | undefined,
+        save: boolean,
+        legacy: LegacyAnswer | undefined,
+        loginAs: LoginAs | undefined,
+      ) => Promise<T>,
+      initialLoginAs?: LoginAs,
     ): Promise<T> => {
       let secret: string | undefined;
       let save = false;
       let asked = false;
       let legacy: LegacyAnswer | undefined;
+      let loginAs = initialLoginAs;
       for (;;) {
         try {
-          const r = await attempt(secret, save, legacy);
-          if (save || legacy === "always") refresh();
+          const r = await attempt(secret, save, legacy, loginAs);
+          if (save || legacy === "always" || loginAs?.remember) refresh();
           if (r.saveError) notify(`Connected, but the password was not saved: ${r.saveError}`);
           return r;
         } catch (e) {
@@ -109,6 +122,12 @@ export function useConnections(deps: {
             const answer = await askLegacy(old);
             if (!answer) throw cancelled();
             legacy = answer;
+            continue;
+          }
+          if (e.code === "username_required" && !loginAs) {
+            const answer = await askUser({ target: label, canRemember: !!opts.saved });
+            if (!answer) throw cancelled();
+            loginAs = answer;
             continue;
           }
           const kind = loginQuestion(e, secret !== undefined, opts);
@@ -126,22 +145,28 @@ export function useConnections(deps: {
         }
       }
     },
-    [askPassword, askLegacy, refresh, notify],
+    [askPassword, askLegacy, askUser, refresh, notify],
   );
 
   const connect = useCallback(
-    (target: SshTarget, label: string, opts: LoginOptions & { startup?: string | null }) => {
+    (target: SshTarget, label: string, opts: LoginOptions & { startup?: string | null; loginAs?: LoginAs }) => {
       let tabKey = 0;
       const open: Opener = async (cols, rows, onOutput, onExit) => {
-        const r = await withLogin(label, { ...opts, saved: "sessionId" in target }, (password, savePassword, legacy) =>
-          openSsh({ ...target, password, savePassword, legacy }, cols, rows, onOutput, onExit),
+        const r = await withLogin(
+          label,
+          { ...opts, saved: "sessionId" in target },
+          (password, savePassword, legacy, loginAs) =>
+            openSsh({ ...target, password, savePassword, legacy, loginAs }, cols, rows, onOutput, onExit),
+          opts.loginAs,
         );
         renameTab(tabKey, r.label);
         return r.id;
       };
-      tabKey = addTab(label, "ssh", open);
+      tabKey = addTab(opts.loginAs ? `${opts.loginAs.username}@${label}` : label, "ssh", open);
+      // A remembered user name is the session's own from now on.
+      const again = opts.loginAs?.remember ? { ...opts, loginAs: undefined } : opts;
       patchTab(tabKey, {
-        reconnect: () => connect(target, label, opts),
+        reconnect: () => connect(target, label, again),
         startup: opts.startup ?? undefined,
         sessionId: "sessionId" in target ? target.sessionId : undefined,
       });
@@ -152,16 +177,24 @@ export function useConnections(deps: {
 
   /** A file browser tab on a saved session (SFTP, FTP or S3; no shell). */
   const openFilesTab = useCallback(
-    (s: SessionRecord) => {
+    (s: SessionRecord, loginAs?: LoginAs) => {
       const ftp = isFtp(s);
       const s3 = s.protocol === "s3";
-      const key = addTab(`${s.name} (files)`, "files", openLocalTerminal);
+      const who = loginAs ? `${loginAs.username}@${s.name}` : s.name;
+      const key = addTab(`${who} (files)`, "files", openLocalTerminal);
       patchTab(key, { sessionId: s.id, noShell: ftp || s3 });
       withLogin(
         s.name,
         { canSave, keyAuth: s.auth.kind === "keyFile", savedSecret: s.hasSavedSecret, saved: true },
-        (password, savePassword, legacy) =>
-          (s3 ? openS3Files : ftp ? openFtpFiles : openSshFiles)({ sessionId: s.id, password, savePassword, legacy }),
+        (password, savePassword, legacy, as) =>
+          (s3 ? openS3Files : ftp ? openFtpFiles : openSshFiles)({
+            sessionId: s.id,
+            password,
+            savePassword,
+            legacy,
+            loginAs: ftp || s3 ? undefined : as,
+          }),
+        loginAs,
       ).then(
         (r) => patchTab(key, { terminalId: r.id }),
         (e) => patchTab(key, { ended: true, desktopError: isIpcError(e) ? e.message : String(e) }),
@@ -196,6 +229,34 @@ export function useConnections(deps: {
       }
     },
     [askPassword, patchTab],
+  );
+
+  /**
+   * "Connect as…": a saved SSH session with another user name, for this
+   * connection only unless the user saves it on the session.
+   */
+  const connectAs = useCallback(
+    async (s: SessionRecord, files = false) => {
+      const answer = await askUser({
+        target: s.name,
+        canRemember: !s.shared,
+        initial: s.username,
+        connectAs: true,
+      });
+      if (!answer) return;
+      if (files || s.filesOnly) {
+        openFilesTab(s, answer);
+        return;
+      }
+      connect({ sessionId: s.id }, s.name, {
+        canSave,
+        keyAuth: s.auth.kind === "keyFile",
+        savedSecret: s.hasSavedSecret && (answer.remember || answer.username === s.username),
+        startup: s.startupCommand,
+        loginAs: answer,
+      });
+    },
+    [askUser, canSave, connect, openFilesTab],
   );
 
   /** Opens a saved session; returns the tab key when it opened a terminal tab. */
@@ -262,5 +323,5 @@ export function useConnections(deps: {
     [addTab, canSave, connect, openFilesTab, patchTab, runDesktop, embeddedDesktops, notify, withLogin],
   );
 
-  return { withLogin, connect, openFilesTab, runDesktop, connectSaved };
+  return { withLogin, connect, connectAs, openFilesTab, runDesktop, connectSaved };
 }

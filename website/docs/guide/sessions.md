@@ -29,6 +29,14 @@ Serial consoles and local terminals are opened from the rail on the left
   (favorite), ⇅ (browse files, for SSH), ✎ (edit) and ⋯ (more: duplicate,
   move, delete).
 - Click a session, or select it and press <kbd>Enter</kbd>, to connect.
+- **User name optional for SSH:** leave *Username* empty and Termalith
+  asks *Log in to … as:* each time you connect. Tick **Save as this
+  session's user name** to keep the name you type.
+- **Connect as…** in a session's menu (right-click or ⋯) logs in to an SSH
+  session as another user for this connection only, without editing the
+  session; the tab shows `user@session`. The session's saved password is
+  not used or replaced for the other user, unless you tick **Save as this
+  session's user name**.
 - **Connect** in the rail (quick connect) connects without saving. The host field accepts
   `user@host:port` or an ssh command such as `ssh -p 2222 -l root web1`
   or `ssh -i ~/.ssh/id_ed25519 me@web1`.
@@ -129,8 +137,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   PuTTY sessions or FileZilla sites. SSH, SFTP, Telnet, RDP, VNC and FTP
   sessions from MobaXterm come with their folders and subfolders, whatever
   icon they have; the same name in different folders gives one session per
-  folder. An SSH session without a user name gets your computer's user name
-  (listed after the import, so you can change it). Serial and other kinds
+  folder. An SSH session without a user name is imported without one;
+  Termalith asks for it when you connect. Serial and other kinds
   are listed as not imported.
 - **PuTTY:** on Windows run
   `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg`, open

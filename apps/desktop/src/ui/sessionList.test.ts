@@ -68,6 +68,12 @@ describe("parseForm", () => {
     });
   });
 
+  it("lets a saved SSH session leave the user name empty, not a quick connection", () => {
+    const saved = parseForm({ ...base, username: "" }, { requireName: true });
+    expect(saved.ok && saved.value.username).toBe("");
+    expect(parseForm({ ...base, name: "x", username: "" }, { requireName: false })).toMatchObject({ ok: false, field: "username" });
+  });
+
   it("derives a name for quick connect", () => {
     const r = parseForm({ ...base, name: "" }, { requireName: false });
     expect(r.ok && r.value.name).toBe("me@example.com");
@@ -78,7 +84,6 @@ describe("parseForm", () => {
     [{ host: "" }, "host"],
     [{ host: "a b" }, "host"],
     [{ host: "-oProxyCommand=x" }, "host"],
-    [{ username: "" }, "username"],
     [{ port: "0" }, "port"],
     [{ port: "70000" }, "port"],
     [{ port: "22.5" }, "port"],

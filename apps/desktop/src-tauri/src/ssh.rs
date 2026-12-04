@@ -1,7 +1,7 @@
 //! SSH IPC: open a terminal on a saved session or a quick-connect target,
 //! and answer host-key prompts.
 
-use app_core::{AuthMethod, ConnectRequest, LegacyChoice, PasswordInput, SessionId};
+use app_core::{AuthMethod, ConnectRequest, LegacyChoice, LoginAs, PasswordInput, SessionId};
 use protocol_ssh::HostKeyDecision;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -35,6 +35,18 @@ pub struct SshOpenRequest {
     /// The user's answer after a refusal for old algorithms (ADR-043).
     #[serde(default)]
     legacy: Option<LegacyAnswer>,
+    /// A user name typed for a saved SSH session (none saved, or
+    /// "Connect as…").
+    #[serde(default)]
+    login_as: Option<LoginAsRequest>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginAsRequest {
+    username: String,
+    #[serde(default)]
+    remember: bool,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -73,6 +85,10 @@ fn connect_request(state: &AppState, request: SshOpenRequest) -> Result<ConnectR
         (Some(id), None) => Ok(ConnectRequest::Saved {
             id: SessionId::parse(&id)?,
             secret,
+            login_as: request.login_as.map(|l| LoginAs {
+                username: l.username,
+                remember: l.remember,
+            }),
         }),
         (None, Some(q)) => Ok(ConnectRequest::Quick {
             host: q.host,
@@ -110,7 +126,7 @@ pub async fn ftp_files_open(
     state: State<'_, AppState>,
     request: SshOpenRequest,
 ) -> Result<SshOpened, IpcError> {
-    let ConnectRequest::Saved { id, secret } = connect_request(&state, request)? else {
+    let ConnectRequest::Saved { id, secret, .. } = connect_request(&state, request)? else {
         return Err(IpcError::internal("FTP sessions must be saved"));
     };
     let (client, label, save_error) = state.connector.connect_ftp(&id, secret).await?;
@@ -128,7 +144,7 @@ pub async fn s3_files_open(
     state: State<'_, AppState>,
     request: SshOpenRequest,
 ) -> Result<SshOpened, IpcError> {
-    let ConnectRequest::Saved { id, secret } = connect_request(&state, request)? else {
+    let ConnectRequest::Saved { id, secret, .. } = connect_request(&state, request)? else {
         return Err(IpcError::internal("S3 sessions must be saved"));
     };
     let (client, label, save_error) = state.connector.connect_s3(&id, secret).await?;

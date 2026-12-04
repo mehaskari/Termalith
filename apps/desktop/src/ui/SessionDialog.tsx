@@ -230,7 +230,7 @@ export function SessionDialog({ mode, initial, editingId, sessions, folders = []
           />
         </label>
         <label>
-          {ssh ? "Username" : form.protocol === "s3" ? "Access key ID" : "Username (optional)"}
+          {ssh ? (mode === "quick" ? "Username" : "Username (asked if empty)") : form.protocol === "s3" ? "Access key ID" : "Username (optional)"}
           <input
             value={form.username}
             spellCheck={false}

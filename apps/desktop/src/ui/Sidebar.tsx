@@ -55,6 +55,8 @@ interface Props {
   onOpenAndBroadcast: (sessions: SessionRecord[]) => void;
   /** SSH sessions: a file browser tab without a shell. */
   onOpenFiles: (s: SessionRecord) => void;
+  /** SSH sessions: connect with another user name. */
+  onConnectAs: (s: SessionRecord) => void;
   onEdit: (s: SessionRecord) => void;
   onDelete: (s: SessionRecord) => void;
   onForgetSecret: (s: SessionRecord) => void;
@@ -255,6 +257,7 @@ export function Sidebar(p: Props) {
 
   const sessionMenu = (s: SessionRecord): MenuItem[] => [
     { label: "Connect", run: () => p.onConnect(s) },
+    ...((s.protocol ?? "ssh") === "ssh" && !s.mosh ? [{ label: "Connect as…", run: () => p.onConnectAs(s) }] : []),
     ...((s.protocol ?? "ssh") === "ssh" && !s.filesOnly ? [{ label: "Browse files (SFTP)", run: () => p.onOpenFiles(s) }] : []),
     "sep",
     ...(s.shared ? [] : [{ label: "Edit…", run: () => p.onEdit(s) }]),

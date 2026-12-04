@@ -17,8 +17,8 @@ MobaXterm or Mobatek.
    the file's contents.
 3. SSH, SFTP, Telnet, RDP, VNC and FTP sessions arrive with their folders
    and subfolders, also those with a custom icon and those with the same
-   name in several folders. SSH sessions without a user name get your
-   computer's user name (listed after the import). Serial, Mosh and other
+   name in several folders. SSH sessions without a user name stay without
+   one, as in MobaXterm: Termalith asks for it when you connect. Serial, Mosh and other
    kinds are listed as not imported; recreate them by hand.
    Passwords are never in the export, so you are asked for each one at the
    first login (tick *Save in the system keychain*).

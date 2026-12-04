@@ -416,9 +416,9 @@ impl SessionInput {
                 "not a valid host name or address",
             ));
         }
-        // Remote desktop clients ask for the user name themselves if it is
-        // left empty; SSH needs one.
-        if self.protocol == SessionProtocol::Ssh || !self.username.is_empty() {
+        // Left empty, remote desktop clients ask for the user name
+        // themselves and Termalith asks for an SSH one when connecting.
+        if !self.username.is_empty() {
             validate_text("username", &self.username, 128)?;
         }
         if self.username.chars().any(char::is_whitespace) {
@@ -793,6 +793,19 @@ impl SessionStore {
         Ok(())
     }
 
+    /// Saves the user name typed when connecting (an SSH session saved
+    /// without one, after a successful login).
+    pub fn set_username(&self, id: &SessionId, username: &str) -> Result<(), AppError> {
+        let n = self.conn().execute(
+            "UPDATE sessions SET username = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id.as_str(), username, now()],
+        )?;
+        if n == 0 {
+            return Err(AppError::NotFound);
+        }
+        Ok(())
+    }
+
     pub fn set_favorite(&self, id: &SessionId, favorite: bool) -> Result<(), AppError> {
         let n = self.conn().execute(
             "UPDATE sessions SET favorite = ?2 WHERE id = ?1",
@@ -1143,7 +1156,24 @@ mod tests {
         assert!(rdp.validate().is_ok());
         let mut s = input();
         s.username = String::new();
-        assert!(s.validate().is_err(), "SSH needs a user name");
+        assert!(s.validate().is_ok(), "asked when connecting");
+        s.username = "  ".into();
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn set_username_saves_the_typed_user() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut s = input();
+        s.username = String::new();
+        let rec = store.create(&s).unwrap();
+        store.set_username(&rec.id, "ops").unwrap();
+        assert_eq!(store.get(&rec.id).unwrap().input.username, "ops");
+        let missing = SessionId::parse("ses-000000000000000000000000").unwrap();
+        assert!(matches!(
+            store.set_username(&missing, "x"),
+            Err(AppError::NotFound)
+        ));
     }
 
     #[test]

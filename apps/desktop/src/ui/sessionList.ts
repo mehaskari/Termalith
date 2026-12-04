@@ -411,7 +411,8 @@ export function parseForm(
     terminalScheme: f.lookScheme || null,
   };
   const appearance = terminal && (look.fontFamily || look.fontSize || look.terminalScheme) ? look : null;
-  if (!username && !desktop) return { ok: false, field: "username", message: "Username is required" };
+  // A saved SSH session may leave it empty: Termalith asks when connecting.
+  if (!username && !desktop && !requireName) return { ok: false, field: "username", message: "Username is required" };
   const s3 = f.protocol === "s3";
   if (s3 && !username) return { ok: false, field: "username", message: "The access key ID is required" };
   const bucket = f.s3Bucket.trim();

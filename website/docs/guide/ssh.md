@@ -57,9 +57,17 @@ offer work without asking.
   through the proxy; the proxy sees which server you connect to but not the
   encrypted SSH traffic. HTTP proxies receive the password in the clear
   (Basic authentication), so use one you trust.
+- **Connect directly, without the proxy in Settings** (session →
+  *Connection options*) lets one session skip the proxy, e.g. servers on
+  your own network while everything else goes through it. FTP, FTPS and S3
+  sessions cannot use the proxy; with this ticked they connect even while
+  a proxy is set.
 
 ## Per-session options
 
+- **SSH keepalive:** *As in Settings* (the default) or a value for this
+  session only, e.g. *Every 15 s* for a server behind a strict firewall, or
+  *Off*.
 - **Run after login:** one command typed into the shell when it is ready,
   e.g. `cd /var/log` or `tmux attach || tmux`.
 - **Forward my SSH agent to this host:** the server may use your agent's

@@ -310,6 +310,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     DROP TABLE sessions;
     ALTER TABLE sessions_v28 RENAME TO sessions;
     CREATE INDEX sessions_name ON sessions (name COLLATE NOCASE);",
+    // v29: per-session SSH keepalive (NULL: as in Settings) and "connect
+    // directly" (ignore the proxy in Settings).
+    "ALTER TABLE sessions ADD COLUMN keepalive_seconds INTEGER;
+     ALTER TABLE sessions ADD COLUMN direct INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Backups kept next to the database, newest last.

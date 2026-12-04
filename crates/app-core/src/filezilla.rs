@@ -221,6 +221,8 @@ pub fn parse_filezilla(text: &str) -> Result<(Vec<ImportCandidate>, Vec<String>)
             implicit_tls,
             credential_id: None,
             serial: None,
+            keepalive_seconds: None,
+            direct: false,
         };
         if let Err(e) = input.validate() {
             notes.push(format!("{name}: {e}"));

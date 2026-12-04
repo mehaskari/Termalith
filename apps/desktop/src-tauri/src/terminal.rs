@@ -398,7 +398,11 @@ pub async fn telnet_open(
             rec.input.host.trim(),
             rec.input.port,
             via,
-            state.connector.proxy().await?,
+            if rec.input.direct {
+                None
+            } else {
+                state.connector.proxy().await?
+            },
             size,
             login,
             sink,

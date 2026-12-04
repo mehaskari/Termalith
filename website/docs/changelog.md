@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Keepalive and proxy per session.** *Connection options* has **SSH
+  keepalive** (as in Settings, or a value for this session) and **Connect
+  directly, without the proxy in Settings**; FTP, FTPS and S3 sessions with
+  the latter connect while a proxy is set.
+
 - **Saved serial sessions.** New session → **Serial** keeps the port,
   speed, data bits, parity, stop bits and flow control with a name, folder,
   tags and icon; clicking it opens the console.

@@ -12,6 +12,7 @@ import {
   serialPorts,
 } from "../terminal/api";
 import { CredentialsDialog } from "./CredentialsDialog";
+import { KEEPALIVE_CHOICES } from "./SettingsDialog";
 import { Dialog } from "./Dialog";
 import { ProtocolBadge } from "./icons";
 import { IconPicker } from "./sessionIcons";
@@ -47,7 +48,15 @@ const TITLES = { create: "New session", edit: "Edit session", quick: "Quick conn
 /** Whether the "Connection options" section holds anything but defaults. */
 export function optionsInUse(f: SessionFormState): boolean {
   return (
-    !!f.jumpVia || f.filesOnly || f.mosh || !!f.startupCommand.trim() || f.forwardAgent || f.x11Forward || f.legacySsh
+    !!f.jumpVia ||
+    f.filesOnly ||
+    f.mosh ||
+    !!f.startupCommand.trim() ||
+    f.forwardAgent ||
+    f.x11Forward ||
+    f.legacySsh ||
+    f.keepalive !== "" ||
+    f.direct
   );
 }
 
@@ -118,7 +127,7 @@ export function SessionDialog({
   const client = !desktop || !clients ? undefined : clients[form.protocol as "rdp" | "vnc"];
   // Folded sections start open when they hold something; the user opens
   // and closes them, and an error inside opens its section.
-  const optionsAvailable = (!isFileStore(form) || ssh) && !serial;
+  const optionsAvailable = !serial;
   const [optionsOpen, setOptionsOpen] = useState(() => optionsInUse(form));
   const [lookOpen, setLookOpen] = useState(() => lookInUse(form));
 
@@ -528,6 +537,25 @@ export function SessionDialog({
           >
             <summary>Connection options</summary>
             <div className="form-grid">
+        {ssh && !form.mosh && (
+          <label>
+            SSH keepalive
+            <select value={form.keepalive} onChange={(e) => set({ keepalive: e.target.value })}>
+              <option value="">As in Settings</option>
+              {KEEPALIVE_CHOICES.map(([v, label]) => (
+                <option key={v} value={String(v)}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!desktop && !(ssh && form.mosh) && (
+          <label className="checkbox span-2">
+            <input type="checkbox" checked={form.direct} onChange={(e) => set({ direct: e.target.checked })} />
+            Connect directly, without the proxy in Settings
+          </label>
+        )}
         {!isFileStore(form) && !(form.mosh && shell) && (
           <label className="span-2">
             {desktop ? "Tunnel through (SSH session)" : "Connect via (jump host)"}

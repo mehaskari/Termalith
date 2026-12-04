@@ -132,6 +132,8 @@ pub fn parse_mobaxterm(text: &str) -> (Vec<ImportCandidate>, Vec<String>) {
             implicit_tls: false,
             credential_id: None,
             serial: None,
+            keepalive_seconds: None,
+            direct: false,
         };
         if let Err(e) = input.validate() {
             notes.push(format!("{label}: {e}"));

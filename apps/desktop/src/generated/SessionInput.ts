@@ -4,6 +4,7 @@ import type { AuthMethod } from "./AuthMethod";
 import type { CredentialId } from "./CredentialId";
 import type { Icon } from "./Icon";
 import type { S3Options } from "./S3Options";
+import type { SerialOptions } from "./SerialOptions";
 import type { SessionId } from "./SessionId";
 import type { SessionProtocol } from "./SessionProtocol";
 
@@ -77,4 +78,8 @@ implicitTls: boolean,
  * A shared credential (ADR-048): its user name and password are used
  * instead of this session's own.
  */
-credentialId: CredentialId | null, };
+credentialId: CredentialId | null, 
+/**
+ * Serial sessions: baud rate, data bits, parity, stop bits, flow.
+ */
+serial: SerialOptions | null, };

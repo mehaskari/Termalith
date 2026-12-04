@@ -85,7 +85,7 @@ describe("recent sessions", () => {
 
 describe("session dialog", () => {
   it("offers every connection type once", () => {
-    expect(SESSION_TYPES.map((t) => t.protocol)).toEqual(["ssh", "rdp", "vnc", "telnet", "ftps", "ftp", "s3"]);
+    expect(SESSION_TYPES.map((t) => t.protocol)).toEqual(["ssh", "rdp", "vnc", "telnet", "ftps", "ftp", "s3", "serial"]);
   });
 
   it("opens a folded section only when it holds something", () => {

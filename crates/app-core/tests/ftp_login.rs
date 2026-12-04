@@ -69,6 +69,7 @@ fn session(addr: &str, protocol: SessionProtocol) -> SessionInput {
         telnet_login: false,
         implicit_tls: false,
         credential_id: None,
+        serial: None,
     }
 }
 

@@ -5,9 +5,11 @@ import {
   type SessionInput,
   type SessionProtocol,
   type SessionRecord,
+  type SerialPortInfo,
   desktopClients,
   isIpcError,
   listCredentials,
+  serialPorts,
 } from "../terminal/api";
 import { CredentialsDialog } from "./CredentialsDialog";
 import { Dialog } from "./Dialog";
@@ -63,7 +65,10 @@ export const SESSION_TYPES: Array<{ protocol: SessionProtocol; name: string; not
   { protocol: "ftps", name: "FTPS", note: "Files, encrypted" },
   { protocol: "ftp", name: "FTP", note: "Files, unencrypted" },
   { protocol: "s3", name: "S3", note: "Object storage" },
+  { protocol: "serial", name: "Serial", note: "Console cable (COM, USB)" },
 ];
+
+const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const SUBMIT = { create: "Save", edit: "Save", quick: "Connect" };
 
 export function SessionDialog({
@@ -95,17 +100,25 @@ export function SessionDialog({
   const credential = credentials.find((c) => c.id === form.credentialId);
   // Mosh logs in with its own ssh; Telnet needs one only for automatic login.
   const credentialApplies =
-    mode !== "quick" && !(form.protocol === "ssh" && form.mosh) && (form.protocol !== "telnet" || form.telnetLogin);
+    mode !== "quick" &&
+    form.protocol !== "serial" &&
+    !(form.protocol === "ssh" && form.mosh) &&
+    (form.protocol !== "telnet" || form.telnetLogin);
   const ssh = form.protocol === "ssh";
   const shell = ssh && !form.filesOnly;
   const desktop = form.protocol === "rdp" || form.protocol === "vnc";
+  const serial = form.protocol === "serial";
+  const [ports, setPorts] = useState<SerialPortInfo[] | null>(null);
+  useEffect(() => {
+    if (serial && ports === null) serialPorts().then(setPorts, () => setPorts([]));
+  }, [serial, ports]);
   useEffect(() => {
     if (desktop && !clients) desktopClients().then(setClients, () => {});
   }, [desktop, clients]);
   const client = !desktop || !clients ? undefined : clients[form.protocol as "rdp" | "vnc"];
   // Folded sections start open when they hold something; the user opens
   // and closes them, and an error inside opens its section.
-  const optionsAvailable = !isFileStore(form) || ssh;
+  const optionsAvailable = (!isFileStore(form) || ssh) && !serial;
   const [optionsOpen, setOptionsOpen] = useState(() => optionsInUse(form));
   const [lookOpen, setLookOpen] = useState(() => lookInUse(form));
 
@@ -229,6 +242,84 @@ export function SessionDialog({
             />
           </label>
         )}
+        {serial && (
+          <>
+            <label className="span-2">
+              Serial port
+              <input
+                list="session-serial-ports"
+                value={form.host}
+                placeholder={ports?.length === 0 ? "No ports found; type a device path" : "/dev/ttyUSB0 or COM3"}
+                spellCheck={false}
+                autoCapitalize="off"
+                aria-invalid={invalid("host")}
+                onChange={(e) => set({ host: e.target.value })}
+              />
+              <datalist id="session-serial-ports">
+                {ports?.map((p) => (
+                  <option key={p.path} value={p.path}>
+                    {p.description}
+                  </option>
+                ))}
+              </datalist>
+            </label>
+            <label>
+              Baud rate
+              <input
+                list="session-baud-rates"
+                inputMode="numeric"
+                value={form.serialBaud}
+                aria-invalid={invalid("serialBaud")}
+                onChange={(e) => set({ serialBaud: e.target.value })}
+              />
+              <datalist id="session-baud-rates">
+                {BAUD_RATES.map((b) => (
+                  <option key={b} value={b} />
+                ))}
+              </datalist>
+            </label>
+            <label>
+              Data bits
+              <select value={form.serialDataBits} onChange={(e) => set({ serialDataBits: Number(e.target.value) })}>
+                {[8, 7, 6, 5].map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Parity
+              <select
+                value={form.serialParity}
+                onChange={(e) => set({ serialParity: e.target.value as SessionFormState["serialParity"] })}
+              >
+                <option value="none">None</option>
+                <option value="odd">Odd</option>
+                <option value="even">Even</option>
+              </select>
+            </label>
+            <label>
+              Stop bits
+              <select value={form.serialStopBits} onChange={(e) => set({ serialStopBits: Number(e.target.value) })}>
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+              </select>
+            </label>
+            <label className="span-2">
+              Flow control
+              <select
+                value={form.serialFlow}
+                onChange={(e) => set({ serialFlow: e.target.value as SessionFormState["serialFlow"] })}
+              >
+                <option value="none">None</option>
+                <option value="software">Software (XON/XOFF)</option>
+                <option value="hardware">Hardware (RTS/CTS)</option>
+              </select>
+            </label>
+          </>
+        )}
+        {!serial && (
         <label className="span-2">
           Host
           <input
@@ -245,6 +336,8 @@ export function SessionDialog({
             onChange={(e) => set({ host: e.target.value })}
           />
         </label>
+        )}
+        {!serial && (
         <label>
           Port
           <input
@@ -254,6 +347,7 @@ export function SessionDialog({
             onChange={(e) => set({ port: e.target.value })}
           />
         </label>
+        )}
         {credentialApplies && (
           <label>
             Credential
@@ -273,6 +367,7 @@ export function SessionDialog({
             </span>
           </label>
         )}
+        {!serial && (
         <label>
           {ssh ? (mode === "quick" ? "Username" : "Username (asked if empty)") : form.protocol === "s3" ? "Access key ID" : "Username (optional)"}
           <input
@@ -285,6 +380,7 @@ export function SessionDialog({
             onChange={(e) => set({ username: e.target.value })}
           />
         </label>
+        )}
         {form.protocol === "ftps" && (
           <label className="checkbox span-2">
             <input
@@ -519,7 +615,7 @@ export function SessionDialog({
           <details className="span-2 form-section" open={lookOpen} onToggle={(e) => setLookOpen(e.currentTarget.open)}>
             <summary>Look: icon, colors and font</summary>
             <div className="form-grid">
-        {(shell || form.protocol === "telnet") && (
+        {(shell || form.protocol === "telnet" || serial) && (
           <fieldset className="span-2 session-look">
             <legend>Appearance (optional; empty follows Settings)</legend>
             <div className="form-grid">

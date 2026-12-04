@@ -12,6 +12,10 @@ parity, stop bits and flow control; 9600 8N1 is the usual setting for
 network equipment. On Linux your user usually has to be in the `dialout`
 group (`sudo usermod -aG dialout $USER`, then log in again).
 
+To keep a console in the session list, create a session of type
+**Serial**: the same settings, saved with a name, folder, tags and icon.
+Clicking it opens the console at once.
+
 ## Telnet
 
 For devices that offer nothing else, create a session of type **Telnet

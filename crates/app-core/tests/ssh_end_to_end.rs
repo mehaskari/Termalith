@@ -84,6 +84,7 @@ fn key_session(r: &Rig) -> app_core::SessionRecord {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         })
         .unwrap()
 }
@@ -208,6 +209,7 @@ async fn password_sessions_without_secret_ask_for_one() {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         })
         .unwrap();
     let res = r
@@ -486,6 +488,7 @@ async fn secret_is_saved_only_after_a_successful_connection() {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         })
         .unwrap();
     let provided = |s: &str| PasswordInput::Provided {
@@ -1181,6 +1184,7 @@ async fn agent_session_without_an_agent_explains_why() {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         })
         .unwrap();
     // The rig's connector has `agent: None`.
@@ -1230,6 +1234,7 @@ async fn saved_session_behind_a_jump_host() {
         telnet_login: false,
         implicit_tls: false,
         credential_id: None,
+        serial: None,
     };
     let target = r.connector.sessions.create(&behind).unwrap();
 
@@ -1292,6 +1297,7 @@ async fn saved_session_behind_a_jump_host() {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         })
         .unwrap();
     behind.jump_via = Some(pw_bastion.id);

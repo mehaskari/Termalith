@@ -144,6 +144,7 @@ impl Connector {
                     telnet_login: false,
                     implicit_tls: false,
                     credential_id: None,
+                    serial: None,
                 };
                 input.validate()?;
                 if input.username.is_empty() {

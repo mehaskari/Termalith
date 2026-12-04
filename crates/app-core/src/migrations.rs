@@ -266,6 +266,50 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     );
     CREATE UNIQUE INDEX credentials_name ON credentials (name COLLATE NOCASE);
     ALTER TABLE sessions ADD COLUMN credential_id TEXT;",
+    // v28: saved serial console sessions (device in `host`, line settings
+    // as JSON in `serial`). Rebuilt for the protocol CHECK constraint, as
+    // in v23.
+    "CREATE TABLE sessions_v28 (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+        username TEXT NOT NULL,
+        auth_kind TEXT NOT NULL CHECK (auth_kind IN ('password', 'key_file', 'agent')),
+        key_path TEXT,
+        credential_ref TEXT,
+        folder TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        jump_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        favorite INTEGER NOT NULL DEFAULT 0,
+        protocol TEXT NOT NULL DEFAULT 'ssh'
+            CHECK (protocol IN ('ssh', 'rdp', 'vnc', 'telnet', 'ftp', 'ftps', 's3', 'serial')),
+        domain TEXT,
+        tags TEXT NOT NULL DEFAULT '[]',
+        forward_agent INTEGER NOT NULL DEFAULT 0,
+        x11_forward INTEGER NOT NULL DEFAULT 0,
+        startup_command TEXT,
+        files_only INTEGER NOT NULL DEFAULT 0,
+        mosh INTEGER NOT NULL DEFAULT 0,
+        appearance TEXT,
+        icon TEXT,
+        shared_source TEXT,
+        s3 TEXT,
+        legacy_ssh INTEGER NOT NULL DEFAULT 0,
+        telnet_login INTEGER NOT NULL DEFAULT 0,
+        implicit_tls INTEGER NOT NULL DEFAULT 0,
+        credential_id TEXT,
+        serial TEXT
+    );
+    INSERT INTO sessions_v28 SELECT id, name, host, port, username, auth_kind, key_path,
+        credential_ref, folder, created_at, updated_at, jump_session_id, favorite, protocol,
+        domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh,
+        appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls,
+        credential_id, NULL FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_v28 RENAME TO sessions;
+    CREATE INDEX sessions_name ON sessions (name COLLATE NOCASE);",
 ];
 
 /// Backups kept next to the database, newest last.

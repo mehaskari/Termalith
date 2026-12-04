@@ -67,6 +67,7 @@ async fn a_command_runs_through_mosh() {
         telnet_login: false,
         implicit_tls: false,
         credential_id: None,
+        serial: None,
     };
     let spec = mosh_command(&session, &mosh)
         .unwrap()

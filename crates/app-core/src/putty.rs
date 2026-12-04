@@ -205,6 +205,7 @@ pub fn parse_putty(text: &str) -> (Vec<ImportCandidate>, Vec<String>) {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         };
         if let Err(e) = input.validate() {
             notes.push(format!("{}: {e}", r.name));

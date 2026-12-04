@@ -26,6 +26,9 @@ use crate::{AppError, RemoteFiles};
 const PROGRESS_STEP: u64 = 256 * 1024;
 /// Transfers running at once; more wait in a queue.
 pub const MAX_CONCURRENT_TRANSFERS: usize = 3;
+
+/// Highest "transfers at once" setting.
+pub const MAX_TRANSFER_LIMIT: u8 = 10;
 /// Automatic attempts after the first, for transient errors only.
 pub const AUTO_RETRIES: u32 = 2;
 /// Failed/cancelled transfers remembered for manual retry.
@@ -111,6 +114,8 @@ pub struct Transfers {
     /// Running transfers asked to pause (their cancellation is a pause).
     pausing: Mutex<std::collections::HashSet<u64>>,
     slots: Arc<Semaphore>,
+    /// How many slots there are now (Settings → transfers at once).
+    limit: Mutex<usize>,
     retry_delays: [Duration; AUTO_RETRIES as usize],
     recorder: Option<TransferRecorder>,
 }
@@ -196,9 +201,46 @@ impl Transfers {
             retryable: Mutex::default(),
             pausing: Mutex::default(),
             slots: Arc::new(Semaphore::new(concurrent)),
+            limit: Mutex::new(concurrent),
             retry_delays,
             recorder: None,
         }
+    }
+
+    /// Changes how many transfers run at once. More slots start waiting
+    /// transfers now; fewer take effect as running ones finish (no running
+    /// transfer is stopped).
+    pub fn set_limit(&self, limit: usize) {
+        let limit = limit.clamp(1, usize::from(MAX_TRANSFER_LIMIT));
+        let mut cur = self.limit.lock().unwrap_or_else(|e| e.into_inner());
+        if limit > *cur {
+            self.slots.add_permits(limit - *cur);
+        } else if limit < *cur {
+            let fewer = u32::try_from(*cur - limit).unwrap_or(u32::MAX);
+            let slots = Arc::clone(&self.slots);
+            // Waits for running transfers to give their slots back.
+            let take = async move {
+                if let Ok(p) = slots.acquire_many_owned(fewer).await {
+                    p.forget();
+                }
+            };
+            match tokio::runtime::Handle::try_current() {
+                Ok(h) => {
+                    h.spawn(take);
+                }
+                Err(_) => {
+                    if let Ok(p) = Arc::clone(&self.slots).try_acquire_many_owned(fewer) {
+                        p.forget();
+                    }
+                }
+            }
+        }
+        *cur = limit;
+    }
+
+    /// The current number of transfers that may run at once.
+    pub fn limit(&self) -> usize {
+        *self.limit.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Transfers that report each finished transfer to `recorder`
@@ -808,6 +850,27 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn the_limit_can_grow_and_shrink() {
+        let t = Transfers::new(3, [Duration::from_millis(5); 2]);
+        t.set_limit(5);
+        assert_eq!((t.limit(), t.slots.available_permits()), (5, 5));
+        t.set_limit(2);
+        assert_eq!(t.limit(), 2);
+        // Taking the slots back runs as a task.
+        for _ in 0..50 {
+            if t.slots.available_permits() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(t.slots.available_permits(), 2);
+        t.set_limit(0);
+        assert_eq!(t.limit(), 1, "at least one");
+        t.set_limit(99);
+        assert_eq!(t.limit(), 10, "at most ten");
+    }
 
     #[test]
     fn remote_join_handles_trailing_slash() {

@@ -87,6 +87,7 @@ export const SETTINGS_INDEX: Array<{ id: string; section: SectionId; label: stri
   { id: "highlight", section: "keywords", label: "Color keywords in output", words: "highlight error warning ok red yellow green" },
   { id: "reconnect", section: "connections", label: "Reconnect automatically", words: "drop lost ssh reconnect" },
   { id: "keepalive", section: "connections", label: "SSH keepalive", words: "idle timeout firewall nat disconnect" },
+  { id: "transfers", section: "connections", label: "File transfers at once", words: "upload download parallel queue concurrent sftp ftp" },
   { id: "embedded-rdp", section: "connections", label: "Show RDP and VNC inside Termalith", words: "remote desktop embedded vnc" },
   { id: "monitor", section: "connections", label: "Server monitor", words: "cpu memory load network bar" },
   { id: "proxy", section: "proxy", label: "Proxy", words: "socks socks5 http connect firewall" },
@@ -646,6 +647,23 @@ export function SettingsDialog({
                 {KEEPALIVE_CHOICES.map(([v, label]) => (
                   <option key={v} value={v}>
                     {label}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row
+              id="transfers"
+              label="File transfers at once"
+              hint="Uploads and downloads that run at the same time; the others wait in the queue."
+            >
+              <select
+                id="set-transfers"
+                value={s.maxTransfers}
+                onChange={(e) => set({ maxTransfers: Number(e.target.value) })}
+              >
+                {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
                   </option>
                 ))}
               </select>

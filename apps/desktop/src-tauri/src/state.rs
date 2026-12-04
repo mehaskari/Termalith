@@ -167,6 +167,9 @@ impl AppState {
         let transfers = Arc::new(Transfers::with_recorder(app_core::history_recorder(
             Arc::clone(&connector.sessions),
         )));
+        if let Ok(s) = connector.sessions.settings() {
+            transfers.set_limit(usize::from(s.max_transfers));
+        }
 
         let desktops = Arc::new(DesktopHub::new(desktop_dir).with_certificate_check(
             CertificateCheck {

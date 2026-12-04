@@ -244,7 +244,11 @@ pub fn settings_save(
     state: State<'_, AppState>,
     settings: app_core::Settings,
 ) -> Result<(), IpcError> {
-    Ok(state.connector.sessions.save_settings(&settings)?)
+    state.connector.sessions.save_settings(&settings)?;
+    state
+        .transfers
+        .set_limit(usize::from(settings.max_transfers));
+    Ok(())
 }
 
 #[tauri::command]

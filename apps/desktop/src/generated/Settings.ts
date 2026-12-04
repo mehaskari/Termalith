@@ -88,4 +88,8 @@ unixTools: boolean,
  * and NAT from dropping idle connections and notices a dead one after
  * three unanswered messages.
  */
-sshKeepaliveSeconds: number, };
+sshKeepaliveSeconds: number, 
+/**
+ * File transfers that run at the same time (1-10); the rest wait.
+ */
+maxTransfers: number, };

@@ -408,6 +408,7 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmClose: false,
   unixTools: false,
   sshKeepaliveSeconds: 30,
+  maxTransfers: 3,
 };
 
 export const getSettings = () => invoke<Settings>("settings_get");

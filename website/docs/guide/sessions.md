@@ -188,5 +188,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
 - **Export sessions…** writes all sessions as JSON, to back them up or move
   them to another computer. Exports never contain passwords or keychain
   references.
+- **Export folder…** in a folder's menu (right-click the folder) exports
+  only that folder and its subfolders, e.g. to send a colleague the devices
+  of one site. The copy in Downloads is named after the folder.
 
 Files up to 5 MiB can be imported.

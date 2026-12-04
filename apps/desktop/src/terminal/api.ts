@@ -453,7 +453,9 @@ export const renameFolder = (from: string, to: string) => invoke<string>("folder
 /** Refused while sessions are inside. */
 export const deleteFolder = (path: string) => invoke<void>("folder_delete", { path });
 export const moveSession = (id: string, folder: string | null) => invoke<void>("session_move", { id, folder });
-export const exportSessions = () => invoke<{ json: string; savedTo: string | null }>("sessions_export");
+/** Exports all sessions, or one folder with its subfolders. */
+export const exportSessions = (folder?: string) =>
+  invoke<{ json: string; savedTo: string | null }>("sessions_export", { folder: folder ?? null });
 /** Accepts a Termalith export or a MobaXterm `.mxtsessions` file. */
 export const importSessions = (text: string) =>
   invoke<{ created: string[]; skipped: string[]; unresolvedJumps: string[]; notImported: string[] }>(

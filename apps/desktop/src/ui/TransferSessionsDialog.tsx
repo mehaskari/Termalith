@@ -4,12 +4,14 @@ import { Dialog } from "./Dialog";
 
 interface Props {
   mode: "export" | "import";
+  /** Export only this folder and its subfolders. */
+  folder?: string;
   onDone: (summary: string) => void;
   onCancel: () => void;
 }
 
 /** Export (shows JSON, saves a copy in Downloads) or import (paste JSON). */
-export function TransferSessionsDialog({ mode, onDone, onCancel }: Props) {
+export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props) {
   const [text, setText] = useState("");
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -19,14 +21,14 @@ export function TransferSessionsDialog({ mode, onDone, onCancel }: Props) {
 
   useEffect(() => {
     if (mode !== "export") return;
-    exportSessions().then(
+    exportSessions(folder).then(
       (r) => {
         setText(r.json);
         setSavedTo(r.savedTo);
       },
       (e) => setError(isIpcError(e) ? e.message : String(e)),
     );
-  }, [mode]);
+  }, [mode, folder]);
 
   async function runImport() {
     setError(null);
@@ -55,7 +57,7 @@ export function TransferSessionsDialog({ mode, onDone, onCancel }: Props) {
 
   return (
     <Dialog
-      title={mode === "export" ? "Export sessions" : "Import sessions"}
+      title={mode === "export" ? (folder ? `Export folder ${folder}` : "Export sessions") : "Import sessions"}
       onCancel={onCancel}
       actions={
         mode === "export" ? (

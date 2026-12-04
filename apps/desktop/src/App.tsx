@@ -228,6 +228,8 @@ export function App() {
   const [broadcastGroup, setBroadcastGroup] = useState<number[] | null>(null);
   const broadcastQueues = useRef(new Map<number, SerialQueue>());
   const [transferMode, setTransferMode] = useState<"export" | "import" | null>(null);
+  /** Export only this folder (from its menu). */
+  const [exportFolder, setExportFolder] = useState<string | undefined>(undefined);
   const theme = useTheme(settings.theme);
   // Master password: lock saved passwords after idle time (Settings).
   useIdleLock(settings.autoLockMinutes, masterProtected, () => {
@@ -723,6 +725,10 @@ export function App() {
         onMoveSession={(s, folder) => moveSession(s.id, folder).then(refresh, failed)}
         onImport={() => setImporting(true)}
         onToggleFavorite={(s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e)))}
+        onExportFolder={(path) => {
+          setExportFolder(path);
+          setTransferMode("export");
+        }}
         onBulkEdit={(list) => list.length > 0 && setBulkEdit(list)}
         onBulkDelete={(list) => list.length > 0 && setBulkDelete(list)}
         onDuplicate={(s) => {
@@ -1221,9 +1227,14 @@ export function App() {
       {transferMode && (
         <TransferSessionsDialog
           mode={transferMode}
-          onCancel={() => setTransferMode(null)}
+          folder={transferMode === "export" ? exportFolder : undefined}
+          onCancel={() => {
+            setTransferMode(null);
+            setExportFolder(undefined);
+          }}
           onDone={(summary) => {
             setTransferMode(null);
+            setExportFolder(undefined);
             setNotice(summary);
             refresh();
           }}

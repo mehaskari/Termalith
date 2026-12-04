@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Select several sessions and edit them at once.** Cmd/Ctrl+click and
+  Shift+click select sessions; **Edit…** changes the user name, port,
+  folder or credential, or adds tags, for all of them, and they can be
+  connected or deleted together.
+
 - **Shared credentials.** Save a user name and password once as a
   credential (session editor → *Credential* → **Manage…**) and use it in
   many sessions; a changed password is entered once for all of them.

@@ -70,6 +70,9 @@ interface Props {
   onImport: () => void;
   onToggleFavorite: (s: SessionRecord) => void;
   onDuplicate: (s: SessionRecord) => void;
+  /** Several selected sessions (Cmd/Ctrl+click, Shift+click). */
+  onBulkEdit: (sessions: SessionRecord[]) => void;
+  onBulkDelete: (sessions: SessionRecord[]) => void;
   /** Link lights of sessions with open tabs. */
   links?: Map<string, LinkState>;
 }
@@ -174,6 +177,48 @@ export function Sidebar(p: Props) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const [moving, setMoving] = useState<DragItem | null>(null);
   const [iconFor, setIconFor] = useState<string | null>(null);
+  /** Session ids picked with Cmd/Ctrl+click or Shift+click. */
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  /** Where a Shift+click range starts. */
+  const anchor = useRef<string | null>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const selectedSessions = useMemo(() => p.sessions.filter((s) => selected.has(s.id)), [p.sessions, selected]);
+  // Deleted or filtered-away sessions leave the selection.
+  useEffect(() => {
+    setSelected((sel) => {
+      const ids = new Set(p.sessions.map((s) => s.id));
+      const kept = [...sel].filter((id) => ids.has(id));
+      return kept.length === sel.size ? sel : new Set(kept);
+    });
+  }, [p.sessions]);
+  /** Cmd/Ctrl+click toggles a row, Shift+click selects the range from the last one. */
+  const pick = (e: React.MouseEvent, s: SessionRecord): boolean => {
+    if (e.shiftKey && anchor.current) {
+      const ids = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-id]") ?? [])].map(
+        (el) => el.dataset.sessionId as string,
+      );
+      const a = ids.indexOf(anchor.current);
+      const b = ids.indexOf(s.id);
+      if (a >= 0 && b >= 0) {
+        const [from, to] = a < b ? [a, b] : [b, a];
+        setSelected(new Set(ids.slice(from, to + 1)));
+        return true;
+      }
+    }
+    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+      setSelected((sel) => {
+        const next = new Set(sel);
+        if (next.has(s.id)) next.delete(s.id);
+        else next.add(s.id);
+        return next;
+      });
+      anchor.current = s.id;
+      return true;
+    }
+    anchor.current = s.id;
+    if (selected.size > 0) setSelected(new Set());
+    return false;
+  };
   const menuRef = useRef<HTMLDivElement>(null);
   /** Set after a drag so the click that ends it does not also connect. */
   const suppressClick = useRef(false);
@@ -254,6 +299,32 @@ export function Sidebar(p: Props) {
   useEffect(() => {
     if (menu) focusFirstItem(menuRef.current);
   }, [menu]);
+
+  const bulkMenu = (list: SessionRecord[]): MenuItem[] => {
+    const own = list.filter((x) => !x.shared);
+    return [
+      { label: `Connect all (${list.length})`, run: () => list.forEach((x) => p.onConnect(x)) },
+      ...(list.filter(opensTerminal).length > 1
+        ? [
+            {
+              label: `Open all and type into them at once (${list.filter(opensTerminal).length})…`,
+              run: () => p.onOpenAndBroadcast(list.filter(opensTerminal)),
+            },
+          ]
+        : []),
+      "sep",
+      ...(own.length > 0
+        ? [
+            { label: `Edit ${own.length} sessions…`, run: () => p.onBulkEdit(own) },
+            "sep" as const,
+            { label: `Delete ${own.length} sessions…`, run: () => p.onBulkDelete(own), danger: true },
+          ]
+        : []),
+      { label: "Clear selection", run: () => setSelected(new Set()) },
+    ];
+  };
+  const rowMenu = (s: SessionRecord): MenuItem[] =>
+    selected.has(s.id) && selected.size > 1 ? bulkMenu(selectedSessions) : sessionMenu(s);
 
   const sessionMenu = (s: SessionRecord): MenuItem[] => [
     { label: "Connect", run: () => p.onConnect(s) },
@@ -372,8 +443,8 @@ export function Sidebar(p: Props) {
     return (
       <li
         key={rowKey}
-        className={`session-item ${drag?.item.kind === "session" && drag.item.session.id === s.id ? "dragging" : ""}`}
-        onContextMenu={(e) => openMenu(e, sessionMenu(s))}
+        className={`session-item ${drag?.item.kind === "session" && drag.item.session.id === s.id ? "dragging" : ""} ${selected.has(s.id) ? "selected" : ""}`}
+        onContextMenu={(e) => openMenu(e, rowMenu(s))}
         onPointerEnter={() => setActiveRow(rowKey)}
         onFocus={() => setActiveRow(rowKey)}
       >
@@ -381,8 +452,20 @@ export function Sidebar(p: Props) {
           type="button"
           className="session"
           data-nav="session"
-          onClick={guardClick(() => p.onConnect(s))}
-          onKeyDown={(e) => menuKey(e, () => sessionMenu(s))}
+          data-session-id={inFavorites ? undefined : s.id}
+          aria-pressed={selected.size > 0 ? selected.has(s.id) : undefined}
+          onClick={(e) => {
+            if (suppressClick.current || pick(e, s)) return;
+            p.onConnect(s);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && selected.size > 0) {
+              e.stopPropagation();
+              setSelected(new Set());
+              return;
+            }
+            menuKey(e, () => rowMenu(s));
+          }}
           onPointerDown={inFavorites ? undefined : (e) => dragStart(e, { kind: "session", session: s }, s.name)}
           title={`Connect to ${targetLabel(s)}`}
           aria-label={`${s.name}, ${protocol.toUpperCase()} ${targetLabel(s)}${extras.length ? `, ${extras.join(", ")}` : ""}`}
@@ -442,7 +525,7 @@ export function Sidebar(p: Props) {
             className="icon"
             aria-label={`More actions for ${s.name}`}
             title="More"
-            onClick={(e) => openMenu(e, sessionMenu(s))}
+            onClick={(e) => openMenu(e, rowMenu(s))}
           >
             <Icon name="more" size={14} />
           </button>
@@ -611,7 +694,22 @@ export function Sidebar(p: Props) {
           aria-label="Search sessions"
         />
       </label>
+      {selected.size > 1 && (
+        <div className="selection-bar" role="toolbar" aria-label="Selected sessions">
+          <span>{selected.size} selected</span>
+          <button type="button" className="link" onClick={() => p.onBulkEdit(selectedSessions.filter((x) => !x.shared))}>
+            Edit…
+          </button>
+          <button type="button" className="link" onClick={(e) => openMenu(e, bulkMenu(selectedSessions))}>
+            More
+          </button>
+          <button type="button" className="icon" aria-label="Clear selection" title="Clear selection (Esc)" onClick={() => setSelected(new Set())}>
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
       <nav
+        ref={listRef}
         className={`session-list ${drag?.target === "" ? "drop-target" : ""} ${drag ? "is-dragging" : ""}`}
         aria-label="Saved sessions (arrow keys move, Shift+F10 opens actions)"
         onKeyDown={treeKey}

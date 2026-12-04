@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use app_core::{
-    AppError, AuthMethod, ConnectRequest, Connector, FLOW_HIGH_WATERMARK, HostKeyPrompt,
+    AppError, AuthMethod, ConnectRequest, Connector, FLOW_HIGH_WATERMARK, HostKeyPrompt, LoginAs,
     PasswordInput, PromptBroker, SessionInput, SessionProtocol, SessionStore, TerminalHub,
 };
 use credential_store::{CredentialRef, MemorySecretStore, SecretError, SecretStore};
@@ -105,6 +105,7 @@ async fn saved_session_prompts_once_then_is_trusted() {
         c.connect(ConnectRequest::Saved {
             id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
     });
@@ -135,6 +136,7 @@ async fn saved_session_prompts_once_then_is_trusted() {
         .connect(ConnectRequest::Saved {
             id: rec.id.clone(),
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
         .expect("trusted reconnect");
@@ -151,6 +153,7 @@ async fn rejected_prompt_fails_and_records_nothing() {
         c.connect(ConnectRequest::Saved {
             id: rec.id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
     });
@@ -210,6 +213,7 @@ async fn password_sessions_without_secret_ask_for_one() {
         .connect(ConnectRequest::Saved {
             id: rec.id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await;
     assert!(
@@ -239,6 +243,7 @@ async fn trusted_connection(r: &Rig) -> Arc<protocol_ssh::SshSession> {
         .connect(ConnectRequest::Saved {
             id: rec.id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
         .expect("connect")
@@ -412,6 +417,7 @@ async fn a_broken_credential_store_does_not_cost_the_login() {
                 secret: zeroize::Zeroizing::new("open sesame".to_owned()),
                 save: true,
             },
+            login_as: None,
         })
         .await
         .expect("the login still counts");
@@ -437,6 +443,7 @@ async fn a_broken_credential_store_does_not_cost_the_login() {
             .connect(ConnectRequest::Saved {
                 id: password.id,
                 secret: PasswordInput::None,
+                login_as: None,
             })
             .await,
         Err(AppError::PasswordRequired)
@@ -489,6 +496,7 @@ async fn secret_is_saved_only_after_a_successful_connection() {
         .connect(ConnectRequest::Saved {
             id: rec.id.clone(),
             secret: provided("wrong"),
+            login_as: None,
         })
         .await;
     assert!(bad.is_err());
@@ -499,6 +507,7 @@ async fn secret_is_saved_only_after_a_successful_connection() {
         .connect(ConnectRequest::Saved {
             id: rec.id.clone(),
             secret: provided("open sesame"),
+            login_as: None,
         })
         .await
         .expect("connect")
@@ -521,6 +530,7 @@ async fn secret_is_saved_only_after_a_successful_connection() {
         .connect(ConnectRequest::Saved {
             id: rec.id.clone(),
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
         .expect("connect with saved passphrase")
@@ -1102,6 +1112,7 @@ async fn forgetting_a_changed_key_allows_a_fresh_prompt() {
         .connect(ConnectRequest::Saved {
             id: rec.id.clone(),
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await;
     assert!(matches!(
@@ -1120,6 +1131,7 @@ async fn forgetting_a_changed_key_allows_a_fresh_prompt() {
         c.connect(ConnectRequest::Saved {
             id: rec.id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
     });
@@ -1173,6 +1185,7 @@ async fn agent_session_without_an_agent_explains_why() {
         .connect(ConnectRequest::Saved {
             id: rec.id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
     {
@@ -1232,6 +1245,7 @@ async fn saved_session_behind_a_jump_host() {
         .connect(ConnectRequest::Saved {
             id: target.id.clone(),
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
         .unwrap_or_else(|e| panic!("connect via jump: {e}\n{}", r.sshd.log()));
@@ -1281,6 +1295,7 @@ async fn saved_session_behind_a_jump_host() {
         .connect(ConnectRequest::Saved {
             id: target.id,
             secret: PasswordInput::None,
+            login_as: None,
         })
         .await
     {
@@ -1651,4 +1666,84 @@ async fn file_browser_without_a_shell_and_a_shell_on_its_connection() {
     r.hub.close(files).await.unwrap();
     assert_eq!(r.hub.connection_users(shell).unwrap(), 1);
     r.hub.close(shell).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_user_name_is_asked_and_kept_on_request() {
+    let Some(mut r) = rig() else { return };
+    let rec = key_session(&r);
+    let mut input = rec.input.clone();
+    input.username = String::new();
+    r.connector.sessions.update(&rec.id, &input).unwrap();
+
+    let res = r
+        .connector
+        .connect(ConnectRequest::Saved {
+            id: rec.id.clone(),
+            secret: PasswordInput::None,
+            login_as: None,
+        })
+        .await;
+    assert!(matches!(res, Err(AppError::UsernameRequired)));
+
+    // "Connect as…" once: works, the session keeps no user name.
+    let c = r.connector.clone();
+    let (id, user) = (rec.id.clone(), r.sshd.user.clone());
+    let connecting = tokio::spawn(async move {
+        c.connect(ConnectRequest::Saved {
+            id,
+            secret: PasswordInput::None,
+            login_as: Some(LoginAs {
+                username: user,
+                remember: false,
+            }),
+        })
+        .await
+    });
+    let prompt = r.prompts.recv().await.unwrap();
+    r.broker
+        .respond(prompt.request_id, HostKeyDecision::AcceptAndSave);
+    let once = connecting.await.unwrap().expect("connected as typed user");
+    once.session.disconnect().await.unwrap();
+    assert_eq!(
+        r.connector.sessions.get(&rec.id).unwrap().input.username,
+        ""
+    );
+
+    // Remembered: saved on the session after the login.
+    let kept = r
+        .connector
+        .connect(ConnectRequest::Saved {
+            id: rec.id.clone(),
+            secret: PasswordInput::None,
+            login_as: Some(LoginAs {
+                username: r.sshd.user.clone(),
+                remember: true,
+            }),
+        })
+        .await
+        .expect("connected");
+    kept.session.disconnect().await.unwrap();
+    assert_eq!(
+        r.connector.sessions.get(&rec.id).unwrap().input.username,
+        r.sshd.user
+    );
+
+    // A wrong user fails and changes nothing.
+    let res = r
+        .connector
+        .connect(ConnectRequest::Saved {
+            id: rec.id.clone(),
+            secret: PasswordInput::None,
+            login_as: Some(LoginAs {
+                username: "nobody-here".into(),
+                remember: true,
+            }),
+        })
+        .await;
+    assert!(res.is_err());
+    assert_eq!(
+        r.connector.sessions.get(&rec.id).unwrap().input.username,
+        r.sshd.user
+    );
 }

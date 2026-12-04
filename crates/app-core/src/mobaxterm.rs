@@ -41,21 +41,12 @@ fn session_kind(code: &str) -> Result<(SessionProtocol, bool), &'static str> {
 }
 
 /// Parses sessions; returns the candidates and notes about entries that
-/// cannot be imported. SSH sessions without a user name get the computer's
-/// user name, as the `ssh` command would.
+/// cannot be imported. SSH sessions without a user name keep none:
+/// Termalith asks for it when connecting, as MobaXterm does.
 pub fn parse_mobaxterm(text: &str) -> (Vec<ImportCandidate>, Vec<String>) {
-    let local_user = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_default();
-    parse_mobaxterm_with(text, &local_user)
-}
-
-/// [`parse_mobaxterm`] with the user name for SSH sessions that have none.
-pub fn parse_mobaxterm_with(text: &str, local_user: &str) -> (Vec<ImportCandidate>, Vec<String>) {
     let mut folder: Option<String> = None;
     let mut out: Vec<ImportCandidate> = Vec::new();
     let mut notes = Vec::new();
-    let mut without_user = Vec::new();
     for raw in text.lines() {
         let line = raw.trim_start_matches('\u{feff}').trim();
         if line.starts_with('[') {
@@ -115,10 +106,6 @@ pub fn parse_mobaxterm_with(text: &str, local_user: &str) -> (Vec<ImportCandidat
         if user.eq_ignore_ascii_case("<default>") {
             user.clear();
         }
-        if protocol == SessionProtocol::Ssh && user.is_empty() && !local_user.trim().is_empty() {
-            user = local_user.trim().to_owned();
-            without_user.push(label.clone());
-        }
         let input = SessionInput {
             name: key.to_owned(),
             host,
@@ -162,14 +149,6 @@ pub fn parse_mobaxterm_with(text: &str, local_user: &str) -> (Vec<ImportCandidat
             warnings: Vec::new(),
             jump_alias: None,
         });
-    }
-    if !without_user.is_empty() {
-        notes.push(format!(
-            "{} SSH session(s) had no user name in MobaXterm and got \"{}\"; change it in the session if needed: {}",
-            without_user.len(),
-            local_user.trim(),
-            without_user.join(", ")
-        ));
     }
     (out, notes)
 }
@@ -217,7 +196,7 @@ console= #131#8%COM3%9600%#MobaFont#0# #-1
     fn reads_types_from_the_type_field_not_the_icon() {
         assert!(is_mobaxterm(SAMPLE));
         assert!(!is_mobaxterm("{\"format\":\"termalith-sessions\"}"));
-        let (c, notes) = parse_mobaxterm_with(SAMPLE, "me");
+        let (c, notes) = parse_mobaxterm(SAMPLE);
         let label = |x: &ImportCandidate| match &x.input.folder {
             Some(f) => format!("{f}/{}", x.alias),
             None => x.alias.clone(),
@@ -253,7 +232,7 @@ console= #131#8%COM3%9600%#MobaFont#0# #-1
         let sw = &by("core-sw").input;
         assert_eq!(
             (sw.protocol, sw.username.as_str()),
-            (SessionProtocol::Ssh, "me"),
+            (SessionProtocol::Ssh, ""),
             "custom icon, <default> user"
         );
         assert_eq!(by("Prod/DB/db primary").input.port, 2222);
@@ -273,8 +252,8 @@ console= #131#8%COM3%9600%#MobaFont#0# #-1
             "{notes:?}"
         );
         assert!(
-            notes.iter().any(|n| n.contains("core-sw")),
-            "user note: {notes:?}"
+            !notes.iter().any(|n| n.contains("core-sw")),
+            "no note for a missing user name: {notes:?}"
         );
     }
 
@@ -300,7 +279,7 @@ console= #131#8%COM3%9600%#MobaFont#0# #-1
     fn sessions_from_older_imports_are_not_imported_twice() {
         // Before 0.7.1 subfolders were written "Prod / DB".
         let store = SessionStore::open_in_memory().unwrap();
-        let mut old = parse_mobaxterm_with(SAMPLE, "me").0[3].input.clone();
+        let mut old = parse_mobaxterm(SAMPLE).0[3].input.clone();
         assert_eq!(old.name, "db primary");
         old.folder = Some("Prod / DB".into());
         store.create(&old).unwrap();

@@ -15,6 +15,10 @@ pub enum AppError {
     #[error("a password is required")]
     PasswordRequired,
 
+    /// An SSH session saved without a user name: ask for one.
+    #[error("a user name is required")]
+    UsernameRequired,
+
     #[error(transparent)]
     Ssh(#[from] SshError),
 

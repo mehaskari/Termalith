@@ -307,10 +307,12 @@ mockIPC(
       case "ftp_files_open":
       case "s3_files_open":
       case "ssh_files_open": {
-        const req = a.request as { sessionId?: string; password?: string; legacy?: string };
+        const req = a.request as { sessionId?: string; password?: string; legacy?: string; loginAs?: { username: string } };
         const s = req.sessionId ? sessions.get(req.sessionId) : undefined;
         if (!s) throw { code: "not_found", message: "not found" };
         legacyCheck(s, req.legacy);
+        if (cmd === "ssh_files_open" && !s.username && !req.loginAs)
+          throw { code: "username_required", message: "a user name is required" };
         if (s.auth.kind === "password" && !s.hasSavedSecret && s.username && req.password !== "secret")
           throw { code: req.password ? "auth_failed" : "password_required", message: "a password is required" };
         return { id: nextTerm++, label: s.name };
@@ -704,10 +706,20 @@ mockIPC(
         return id;
       }
       case "ssh_open": {
-        const req = a.request as { sessionId?: string; quick?: SessionInput; password?: string; savePassword?: boolean; legacy?: string };
+        const req = a.request as {
+          sessionId?: string;
+          quick?: SessionInput;
+          password?: string;
+          savePassword?: boolean;
+          legacy?: string;
+          loginAs?: { username: string; remember: boolean };
+        };
         const target = req.sessionId ? sessions.get(req.sessionId) : (req.quick as SessionRecord | undefined);
         if (!target) throw { code: "not_found", message: "not found" };
         legacyCheck(req.sessionId ? target : undefined, req.legacy);
+        if (req.sessionId && !target.username && !req.loginAs)
+          throw { code: "username_required", message: "a user name is required" };
+        if (req.sessionId && req.loginAs?.remember) target.username = req.loginAs.username;
         const hostKey = `${target.host}:${target.port}`;
         // `?nolan` pretends macOS blocks the local network.
         if (new URLSearchParams(location.search).has("nolan"))

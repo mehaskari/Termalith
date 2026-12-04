@@ -247,6 +247,8 @@ export interface SshOpenRequest {
   savePassword?: boolean;
   /** After a refusal for old algorithms: allow them once, or always for this session (ADR-043). */
   legacy?: "once" | "always";
+  /** Saved SSH session: log in as this user (none saved, or "Connect as…"). */
+  loginAs?: { username: string; remember: boolean };
 }
 
 export async function openSsh(

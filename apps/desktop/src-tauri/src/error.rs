@@ -129,6 +129,7 @@ impl From<AppError> for IpcError {
             AppError::Invalid { .. } => Self::new("invalid", e.to_string()),
             AppError::NotFound => Self::new("not_found", e.to_string()),
             AppError::PasswordRequired => Self::new("password_required", e.to_string()),
+            AppError::UsernameRequired => Self::new("username_required", e.to_string()),
             AppError::Ssh(s) => s.into(),
             AppError::Pty(p) => p.into(),
             AppError::Secret(credential_store::SecretError::WrongPassword) => {

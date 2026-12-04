@@ -39,7 +39,7 @@ mod updates;
 pub mod xserver;
 
 pub use auth_prompts::{AuthPrompt, AuthPromptBroker, AuthPromptField};
-pub use connect::{ConnectRequest, Connected, Connector, LegacyChoice, PasswordInput};
+pub use connect::{ConnectRequest, Connected, Connector, LegacyChoice, LoginAs, PasswordInput};
 pub use crash::{CrashKind, CrashReport, CrashReports, MAX_REPORTS, panic_report};
 pub use desktops::{DesktopHub, DesktopInfo, DesktopLaunch, DesktopState};
 pub use diagnostics::{DiagnosticsInput, diagnostics_report, redact};

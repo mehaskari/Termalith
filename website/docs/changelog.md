@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **SSH user name optional, and Connect as….** A saved SSH session may
+  leave the user name empty; Termalith asks for it when you connect, and
+  can save it on the session. **Connect as…** in a session's menu logs in
+  as another user for one connection without editing the session (the
+  session's saved password is kept for its own user). MobaXterm sessions
+  without a user name are now imported without one instead of getting your
+  computer's user name.
+
 ## 0.7.1 (2026-12-03)
 
 - **Fixed: MobaXterm import missed sessions.** Sessions with a custom

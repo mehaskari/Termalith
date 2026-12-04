@@ -75,7 +75,8 @@ pub use sessions::{
     SessionInput, SessionProtocol, SessionRecord, SessionStore,
 };
 pub use settings::{
-    CursorStyle, ProxySetting, ProxyType, Settings, Theme, export_sessions, import_sessions,
+    CursorStyle, ProxySetting, ProxyType, Settings, Theme, export_sessions, export_sessions_in,
+    import_sessions,
 };
 pub use shared::{Location as SharedLocation, SharedSource, check_url as check_shared_url};
 pub use snippets::{MAX_SNIPPET_LEN, Snippet, SnippetInput};

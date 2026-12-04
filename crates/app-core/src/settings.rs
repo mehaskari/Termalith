@@ -416,9 +416,32 @@ struct ExportedSession {
 
 /// Serializes every session as versioned JSON. Never includes secrets.
 pub fn export_sessions(store: &SessionStore) -> Result<String, AppError> {
-    let all = store.list()?;
+    export_sessions_in(store, None)
+}
+
+/// Whether `folder` is `root` or inside it (case-insensitive, by path
+/// segments: "Lab" contains "lab/Switches" but not "Laboratory").
+fn in_folder(folder: Option<&str>, root: &str) -> bool {
+    let root = root.trim_matches('/').to_lowercase();
+    let Some(f) = folder else { return false };
+    let f = f.trim_matches('/').to_lowercase();
+    f == root || f.starts_with(&format!("{root}/"))
+}
+
+/// [`export_sessions`] limited to folder `folder` and its subfolders, if
+/// given. Folder paths are kept as they are.
+pub fn export_sessions_in(store: &SessionStore, folder: Option<&str>) -> Result<String, AppError> {
+    let mut all = store.list()?;
+    let everyone = all.clone();
+    if let Some(root) = folder {
+        all.retain(|s| in_folder(s.input.folder.as_deref(), root));
+    }
+    let all = all;
+    // Jump hosts outside the folder are named all the same; the importer
+    // reports them if the other side does not have them.
     let name_of = |id: &crate::SessionId| {
-        all.iter()
+        everyone
+            .iter()
             .find(|s| &s.id == id)
             .map(|s| s.input.name.clone())
     };
@@ -585,6 +608,36 @@ fn to_input(s: &ExportedSession) -> SessionInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_export_keeps_the_folder_and_its_subfolders_only() {
+        assert!(in_folder(Some("Lab"), "lab"));
+        assert!(in_folder(Some("Lab/Switches"), "Lab/"));
+        assert!(!in_folder(Some("Laboratory"), "Lab"));
+        assert!(!in_folder(None, "Lab"));
+        let store = SessionStore::open_in_memory().unwrap();
+        for (name, folder) in [
+            ("a", Some("Lab")),
+            ("b", Some("Lab/Switches")),
+            ("c", Some("Laboratory")),
+            ("d", None),
+        ] {
+            let mut i = input(name);
+            i.folder = folder.map(str::to_owned);
+            store.create(&i).unwrap();
+        }
+        let json = export_sessions_in(&store, Some("lab")).unwrap();
+        let other = SessionStore::open_in_memory().unwrap();
+        import_sessions(&other, &json).unwrap();
+        let mut names: Vec<String> = other
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.input.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a", "b"]);
+    }
     use credential_store::CredentialRef;
 
     #[test]

@@ -327,15 +327,44 @@ pub struct ExportResult {
     saved_to: Option<String>,
 }
 
-/// Exports all sessions (no secrets) and saves a copy in Downloads.
+/// Exports all sessions, or those in `folder` and its subfolders (no
+/// secrets), and saves a copy in Downloads.
 #[tauri::command]
-pub fn sessions_export(state: State<'_, AppState>) -> Result<ExportResult, IpcError> {
-    let json = app_core::export_sessions(&state.connector.sessions)?;
-    let dest = app_core::unique_destination(&state.downloads_dir, "termalith-sessions.json");
+pub fn sessions_export(
+    state: State<'_, AppState>,
+    folder: Option<String>,
+) -> Result<ExportResult, IpcError> {
+    let folder = folder.filter(|f| !f.trim().is_empty());
+    let json = app_core::export_sessions_in(&state.connector.sessions, folder.as_deref())?;
+    let file = match &folder {
+        Some(f) => format!("termalith-{}.json", file_safe(f)),
+        None => "termalith-sessions.json".to_owned(),
+    };
+    let dest = app_core::unique_destination(&state.downloads_dir, &file);
     let saved_to = std::fs::write(&dest, &json)
         .ok()
         .map(|()| dest.to_string_lossy().into_owned());
     Ok(ExportResult { json, saved_to })
+}
+
+/// A folder path as part of a file name: letters, digits, '-' and '_'.
+fn file_safe(folder: &str) -> String {
+    let s: String = folder
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let s = s.trim_matches('-');
+    if s.is_empty() {
+        "folder".into()
+    } else {
+        s.chars().take(60).collect()
+    }
 }
 
 /// Largest pasted import accepted (a few thousand sessions fit easily).

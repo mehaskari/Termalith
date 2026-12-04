@@ -73,6 +73,8 @@ interface Props {
   /** Several selected sessions (Cmd/Ctrl+click, Shift+click). */
   onBulkEdit: (sessions: SessionRecord[]) => void;
   onBulkDelete: (sessions: SessionRecord[]) => void;
+  /** Exports one folder with its subfolders. */
+  onExportFolder: (path: string) => void;
   /** Link lights of sessions with open tabs. */
   links?: Map<string, LinkState>;
 }
@@ -356,6 +358,7 @@ export function Sidebar(p: Props) {
           ]
         : []),
       "sep",
+      ...(inside.length > 0 ? [{ label: `Export folder (${inside.length})…`, run: () => p.onExportFolder(node.path) }] : []),
       { label: "Icon…", run: () => setIconFor(node.path) },
       { label: "Rename", run: () => setEditing({ kind: "rename", path: node.path }) },
       { label: "Move to folder…", run: () => setMoving({ kind: "folder", path: node.path }) },

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Export one folder.** A folder's menu has **Export folder…**: only that
+  folder and its subfolders are exported (no passwords).
+
 - **Reconnect in the tab menu** for SSH, Telnet, Mosh, serial and file
   browser tabs, also when the connection looks alive but hangs.
 

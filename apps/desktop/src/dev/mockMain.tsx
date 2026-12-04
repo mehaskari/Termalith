@@ -202,8 +202,17 @@ mockIPC(
         if (s) s.favorite = a.favorite as boolean;
         return null;
       }
-      case "sessions_export":
-        return { json: JSON.stringify({ format: "termalith-sessions", version: 1, sessions: [...sessions.values()].map(({ id: _i, hasSavedSecret: _h, updatedAt: _u, ...rest }) => rest) }, null, 2), savedTo: "/Users/me/Downloads/termalith-sessions.json" };
+      case "sessions_export": {
+        const root = (a.folder as string | null)?.toLowerCase();
+        const pick = [...sessions.values()].filter(
+          (x) => !root || (x.folder ?? "").toLowerCase() === root || (x.folder ?? "").toLowerCase().startsWith(`${root}/`),
+        );
+        const file = root ? `termalith-${root.replace(/[^a-z0-9_-]+/g, "-")}.json` : "termalith-sessions.json";
+        return {
+          json: JSON.stringify({ format: "termalith-sessions", version: 1, sessions: pick.map(({ id: _i, hasSavedSecret: _h, updatedAt: _u, ...rest }) => rest) }, null, 2),
+          savedTo: `/Users/me/Downloads/${file}`,
+        };
+      }
       case "sessions_import":
         return String(a.json).includes("[Bookmarks")
           ? { created: ["web01", "db primary"], skipped: [], unresolvedJumps: [], notImported: ["telnet box: this MobaXterm session type is not supported"] }

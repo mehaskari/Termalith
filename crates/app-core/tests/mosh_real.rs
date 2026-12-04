@@ -68,6 +68,8 @@ async fn a_command_runs_through_mosh() {
         implicit_tls: false,
         credential_id: None,
         serial: None,
+        keepalive_seconds: None,
+        direct: false,
     };
     let spec = mosh_command(&session, &mosh)
         .unwrap()

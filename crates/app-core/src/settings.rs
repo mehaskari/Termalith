@@ -406,6 +406,12 @@ struct ExportedSession {
     /// Serial sessions' line settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     serial: Option<crate::sessions::SerialOptions>,
+    /// Per-session SSH keepalive; absent: as in Settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keepalive_seconds: Option<u16>,
+    /// Ignores the proxy in Settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    direct: bool,
 }
 
 /// Serializes every session as versioned JSON. Never includes secrets.
@@ -445,6 +451,8 @@ pub fn export_sessions(store: &SessionStore) -> Result<String, AppError> {
                 telnet_login: s.input.telnet_login,
                 implicit_tls: s.input.implicit_tls,
                 serial: s.input.serial.clone(),
+                keepalive_seconds: s.input.keepalive_seconds,
+                direct: s.input.direct,
             })
             .collect(),
     };
@@ -569,6 +577,8 @@ fn to_input(s: &ExportedSession) -> SessionInput {
         // Credentials are not exported (ADR-048).
         credential_id: None,
         serial: s.serial.clone(),
+        keepalive_seconds: s.keepalive_seconds,
+        direct: s.direct,
     }
 }
 
@@ -707,6 +717,8 @@ mod tests {
             implicit_tls: false,
             credential_id: None,
             serial: None,
+            keepalive_seconds: None,
+            direct: false,
         }
     }
 

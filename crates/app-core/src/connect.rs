@@ -145,6 +145,8 @@ impl Connector {
                     implicit_tls: false,
                     credential_id: None,
                     serial: None,
+                    keepalive_seconds: None,
+                    direct: false,
                 };
                 input.validate()?;
                 if input.username.is_empty() {
@@ -178,11 +180,12 @@ impl Connector {
         if !rec.input.protocol.is_ftp() {
             return Err(AppError::invalid("session", "not an FTP session"));
         }
-        // The proxy setting promises that connections go through it.
-        if self.proxy().await?.is_some() {
+        // The proxy setting promises that connections go through it, unless
+        // the session says to connect directly.
+        if !rec.input.direct && self.proxy().await?.is_some() {
             return Err(AppError::invalid(
                 "proxy",
-                "FTP cannot use the proxy yet; turn it off in Settings to connect",
+                "FTP cannot use the proxy yet; turn it off in Settings or tick Connect directly in the session",
             ));
         }
         let (typed, save) = match secret {
@@ -247,10 +250,10 @@ impl Connector {
         if rec.input.protocol != SessionProtocol::S3 {
             return Err(AppError::invalid("session", "not an S3 session"));
         }
-        if self.proxy().await?.is_some() {
+        if !rec.input.direct && self.proxy().await?.is_some() {
             return Err(AppError::invalid(
                 "proxy",
-                "S3 cannot use the proxy yet; turn it off in Settings to connect",
+                "S3 cannot use the proxy yet; turn it off in Settings or tick Connect directly in the session",
             ));
         }
         let (typed, save) = match secret {
@@ -450,7 +453,10 @@ impl Connector {
         opts.timeout = self.timeout;
         opts.kbd = self.kbd.clone();
         // Settings → Connections → SSH keepalive (also for jump hosts).
-        let keepalive = self.sessions.settings()?.ssh_keepalive_seconds;
+        let keepalive = match input.keepalive_seconds {
+            Some(k) => k,
+            None => self.sessions.settings()?.ssh_keepalive_seconds,
+        };
         opts.keepalive = keepalive_interval(keepalive);
         // Each hop by its own session's choice (a jump host has its own).
         opts.legacy_algorithms = input.legacy_ssh;
@@ -464,7 +470,7 @@ impl Connector {
             })?);
         }
         // The proxy carries only the first hop; later hops run inside it.
-        if via.is_none() {
+        if via.is_none() && !input.direct {
             opts.proxy = self.proxy().await?;
         }
         if depth == 0 && input.x11_forward {

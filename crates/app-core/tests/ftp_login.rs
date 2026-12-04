@@ -70,6 +70,8 @@ fn session(addr: &str, protocol: SessionProtocol) -> SessionInput {
         implicit_tls: false,
         credential_id: None,
         serial: None,
+        keepalive_seconds: None,
+        direct: false,
     }
 }
 

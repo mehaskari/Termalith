@@ -55,7 +55,7 @@ height and cursor before you save.
 | Setting | What it does |
 |---|---|
 | **Reconnect automatically** | When an SSH connection drops, Termalith reconnects after 5 seconds, with a Cancel button. |
-| **SSH keepalive** | A small message on idle SSH connections every 15 s to 5 minutes (default 30 s), so firewalls and NAT routers do not drop them; three unanswered ones end a dead connection, and *Reconnect automatically* takes over. *Off* sends none. Applies to new connections, jump hosts included. |
+| **SSH keepalive** | A small message on idle SSH connections every 15 s to 5 minutes (default 30 s), so firewalls and NAT routers do not drop them; three unanswered ones end a dead connection, and *Reconnect automatically* takes over. *Off* sends none. Applies to new connections, jump hosts included. A session can use its own value (*Connection options → SSH keepalive*). |
 | **Show RDP and VNC inside Termalith** | Experimental. Opens desktops in a tab instead of the installed client ([Remote desktop](remote-desktop.md)). |
 | **Server monitor under SSH terminals** | CPU, load, memory, disk and network of Linux, macOS and FreeBSD servers, refreshed every 3 seconds by a read-only command. |
 
@@ -63,7 +63,7 @@ height and cursor before you save.
 
 | Setting | What it does |
 |---|---|
-| **Proxy** | *Direct*, *SOCKS5* or *HTTP* (CONNECT) for SSH and Telnet. Only the first hop uses it; FTP/FTPS refuse to connect while a proxy is set. |
+| **Proxy** | *Direct*, *SOCKS5* or *HTTP* (CONNECT) for SSH and Telnet. Only the first hop uses it; FTP/FTPS refuse to connect while a proxy is set. A session with *Connect directly, without the proxy in Settings* skips it. |
 | **Host and port** | The proxy server (default port 1080 for SOCKS5, 3128 for HTTP). |
 | **User name** and **Password** | Optional login for the proxy (SOCKS5 user/password or HTTP Basic). The password is kept in the system keychain; **Forget the saved proxy password** removes it. HTTP proxies receive it in the clear. |
 

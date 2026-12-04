@@ -254,6 +254,10 @@ export interface SessionFormState {
   serialParity: "none" | "odd" | "even";
   serialStopBits: number;
   serialFlow: "none" | "software" | "hardware";
+  /** SSH keepalive in seconds, "" = as in Settings. */
+  keepalive: string;
+  /** Ignore the proxy in Settings. */
+  direct: boolean;
 }
 
 /** Switches protocol, moving the port along if it was the old default. */
@@ -284,6 +288,8 @@ export function withSessionDefaults(
     implicitTls: false,
     credentialId: null,
     serial: null,
+    keepaliveSeconds: null,
+    direct: false,
     ...input,
   };
 }
@@ -323,6 +329,8 @@ export function emptyForm(): SessionFormState {
     serialParity: "none",
     serialStopBits: 1,
     serialFlow: "none",
+    keepalive: "",
+    direct: false,
   };
 }
 
@@ -361,6 +369,8 @@ export function formFromSession(s: SessionInput): SessionFormState {
     serialParity: s.serial?.parity ?? "none",
     serialStopBits: s.serial?.stopBits ?? 1,
     serialFlow: s.serial?.flowControl ?? "none",
+    keepalive: s.keepaliveSeconds === null || s.keepaliveSeconds === undefined ? "" : String(s.keepaliveSeconds),
+    direct: s.direct ?? false,
   };
 }
 
@@ -546,6 +556,8 @@ export function parseForm(
       // Mosh logs in with its own ssh; Telnet uses one only to log in.
       credentialId: mosh || (f.protocol === "telnet" && !f.telnetLogin) ? null : credentialId,
       serial: null,
+      keepaliveSeconds: f.protocol === "ssh" && f.keepalive !== "" ? Number(f.keepalive) : null,
+      direct: f.direct,
     },
   };
 }

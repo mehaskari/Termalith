@@ -199,6 +199,13 @@ pub struct SessionInput {
     /// Serial sessions: baud rate, data bits, parity, stop bits, flow.
     #[serde(default)]
     pub serial: Option<SerialOptions>,
+    /// SSH keepalive for this session in seconds (0 = off); `None` uses
+    /// Settings → Connections.
+    #[serde(default)]
+    pub keepalive_seconds: Option<u16>,
+    /// Connect without the proxy set in Settings.
+    #[serde(default)]
+    pub direct: bool,
 }
 
 /// Line settings of a saved serial session.
@@ -606,6 +613,20 @@ impl SessionInput {
             }
             _ => {}
         }
+        if let Some(k) = self.keepalive_seconds {
+            if self.protocol != SessionProtocol::Ssh {
+                return Err(AppError::invalid("keepalive", "only for SSH sessions"));
+            }
+            if k > 3600 {
+                return Err(AppError::invalid("keepalive", "at most 3600 seconds"));
+            }
+        }
+        if self.direct && self.protocol == SessionProtocol::Serial {
+            return Err(AppError::invalid(
+                "connect directly",
+                "not for serial sessions",
+            ));
+        }
         if self.implicit_tls && self.protocol != SessionProtocol::Ftps {
             return Err(AppError::invalid("implicit TLS", "only for FTPS sessions"));
         }
@@ -723,7 +744,7 @@ impl SessionStore {
     pub fn list(&self) -> Result<Vec<SessionRecord>, AppError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct
              FROM sessions ORDER BY folder IS NOT NULL, folder COLLATE NOCASE, name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], row_to_record)?;
@@ -734,7 +755,7 @@ impl SessionStore {
     pub fn get(&self, id: &SessionId) -> Result<SessionRecord, AppError> {
         let conn = self.conn();
         conn.query_row(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct
              FROM sessions WHERE id = ?1",
             [id.as_str()],
             row_to_record,
@@ -751,8 +772,8 @@ impl SessionStore {
         let (kind, key) = auth_columns(&input.auth);
         let t = now();
         self.conn().execute(
-            "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+            "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
             params![
                 id.as_str(),
                 input.name.trim(),
@@ -779,7 +800,9 @@ impl SessionStore {
                 input.telnet_login,
                 input.implicit_tls,
                 input.credential_id.as_ref().map(CredentialId::as_str),
-                SerialOptions::to_json(&input.serial)
+                SerialOptions::to_json(&input.serial),
+                input.keepalive_seconds,
+                input.direct
             ],
         )?;
         self.get(&id)
@@ -856,7 +879,7 @@ impl SessionStore {
             "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
              key_path = ?7, folder = ?8, credential_ref = ?9, updated_at = ?10, jump_session_id = ?11,
              protocol = ?12, domain = ?13, tags = ?14, forward_agent = ?15,
-             x11_forward = ?16, startup_command = ?17, files_only = ?18, mosh = ?19, appearance = ?20, icon = ?21, s3 = ?22, legacy_ssh = ?23, telnet_login = ?24, implicit_tls = ?25, credential_id = ?26, serial = ?27
+             x11_forward = ?16, startup_command = ?17, files_only = ?18, mosh = ?19, appearance = ?20, icon = ?21, s3 = ?22, legacy_ssh = ?23, telnet_login = ?24, implicit_tls = ?25, credential_id = ?26, serial = ?27, keepalive_seconds = ?28, direct = ?29
              WHERE id = ?1",
             params![
                 id.as_str(),
@@ -885,7 +908,9 @@ impl SessionStore {
                 input.telnet_login,
                 input.implicit_tls,
                 input.credential_id.as_ref().map(CredentialId::as_str),
-                SerialOptions::to_json(&input.serial)
+                SerialOptions::to_json(&input.serial),
+                input.keepalive_seconds,
+                input.direct
             ],
         )?;
         Ok((self.get(id)?, stale))
@@ -1032,6 +1057,8 @@ fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SessionRecord
             implicit_tls: r.get::<_, i64>(26)? != 0,
             credential_id: r.get::<_, Option<String>>(27)?.map(CredentialId),
             serial: SerialOptions::from_json(r.get(28)?),
+            keepalive_seconds: r.get(29)?,
+            direct: r.get::<_, i64>(30)? != 0,
         },
         updated_at: r.get(9)?,
         shared: r.get(22)?,
@@ -1067,6 +1094,8 @@ mod tests {
             implicit_tls: false,
             credential_id: None,
             serial: None,
+            keepalive_seconds: None,
+            direct: false,
         }
     }
 
@@ -1240,6 +1269,52 @@ mod tests {
     }
 
     #[test]
+    fn keepalive_and_direct_are_per_session() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut s = input();
+        s.keepalive_seconds = Some(15);
+        s.direct = true;
+        let rec = store.create(&s).unwrap();
+        let back = store.get(&rec.id).unwrap().input;
+        assert_eq!((back.keepalive_seconds, back.direct), (Some(15), true));
+        s.keepalive_seconds = None;
+        s.direct = false;
+        let (upd, _) = store.update(&rec.id, &s).unwrap();
+        assert_eq!(
+            (upd.input.keepalive_seconds, upd.input.direct),
+            (None, false)
+        );
+
+        let mut t = input();
+        t.protocol = SessionProtocol::Telnet;
+        t.auth = AuthMethod::Password;
+        t.keepalive_seconds = Some(30);
+        assert!(t.validate().is_err(), "keepalive is SSH only");
+        let mut long = input();
+        long.keepalive_seconds = Some(4000);
+        assert!(long.validate().is_err());
+
+        let mut e = input();
+        e.keepalive_seconds = Some(0);
+        e.direct = true;
+        e.name = "exported".into();
+        store.create(&e).unwrap();
+        let json = crate::export_sessions(&store).unwrap();
+        let other = SessionStore::open_in_memory().unwrap();
+        crate::import_sessions(&other, &json).unwrap();
+        let got = other
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.input.name == "exported")
+            .unwrap();
+        assert_eq!(
+            (got.input.keepalive_seconds, got.input.direct),
+            (Some(0), true)
+        );
+    }
+
+    #[test]
     fn v27_database_allows_serial_sessions_and_keeps_data() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v27.db");
@@ -1358,6 +1433,8 @@ mod tests {
             implicit_tls: false,
             credential_id: None,
             serial: None,
+            keepalive_seconds: None,
+            direct: false,
         };
         let rec = store.create(&rdp).unwrap();
         assert_eq!(store.get(&rec.id).unwrap().input, rdp);

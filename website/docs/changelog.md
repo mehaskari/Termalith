@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Keepalive and proxy per session.** *Connection options* has **SSH
+  keepalive** (as in Settings, or a value for this session) and **Connect
+  directly, without the proxy in Settings**; FTP, FTPS and S3 sessions with
+  the latter connect while a proxy is set.
+
 - **Fixed: the built-in X server on Windows could be given up too early**
   on slow computers (software graphics); it now gets 30 s to start, and
   the message quotes its own last error.

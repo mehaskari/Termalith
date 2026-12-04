@@ -92,4 +92,13 @@ credentialId: CredentialId | null,
 /**
  * Serial sessions: baud rate, data bits, parity, stop bits, flow.
  */
-serial: SerialOptions | null, };
+serial: SerialOptions | null, 
+/**
+ * SSH keepalive for this session in seconds (0 = off); `None` uses
+ * Settings → Connections.
+ */
+keepaliveSeconds: number | null, 
+/**
+ * Connect without the proxy set in Settings.
+ */
+direct: boolean, };

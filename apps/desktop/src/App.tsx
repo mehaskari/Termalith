@@ -818,6 +818,20 @@ export function App() {
                 style={{ position: "fixed", left: tabMenu.x, top: tabMenu.y }}
                 onKeyDown={(e) => menuKeyDown(e, closeTabMenu)}
               >
+                {t.reconnect && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title="Close this connection and open it again"
+                    onClick={act(() => {
+                      const again = t.reconnect;
+                      closeTab(t.key);
+                      again?.();
+                    })}
+                  >
+                    Reconnect
+                  </button>
+                )}
                 <button type="button" role="menuitem" onClick={act(() => setRenaming(t.key))}>
                   Rename…
                 </button>

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Reconnect in the tab menu** for SSH, Telnet, Mosh, serial and file
+  browser tabs, also when the connection looks alive but hangs.
+
 - **Keepalive and proxy per session.** *Connection options* has **SSH
   keepalive** (as in Settings, or a value for this session) and **Connect
   directly, without the proxy in Settings**; FTP, FTPS and S3 sessions with

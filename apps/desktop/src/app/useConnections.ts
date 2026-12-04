@@ -183,7 +183,7 @@ export function useConnections(deps: {
       const s3 = s.protocol === "s3";
       const who = loginAs ? `${loginAs.username}@${s.name}` : s.name;
       const key = addTab(`${who} (files)`, "files", openLocalTerminal);
-      patchTab(key, { sessionId: s.id, noShell: ftp || s3 });
+      patchTab(key, { sessionId: s.id, noShell: ftp || s3, reconnect: () => openFilesTab(s, loginAs) });
       withLogin(
         s.name,
         { canSave, keyAuth: s.auth.kind === "keyFile", savedSecret: s.hasSavedSecret, saved: true },
@@ -317,7 +317,7 @@ export function useConnections(deps: {
       }
       if (s.mosh) {
         const key = addTab(s.name, "local", moshTerminal(s.id));
-        patchTab(key, { sessionId: s.id, startup: s.startupCommand ?? undefined });
+        patchTab(key, { sessionId: s.id, startup: s.startupCommand ?? undefined, reconnect: () => connectSaved(s) });
         return key;
       }
       return connect({ sessionId: s.id }, s.name, {

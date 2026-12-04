@@ -16,6 +16,10 @@
   directly, without the proxy in Settings**; FTP, FTPS and S3 sessions with
   the latter connect while a proxy is set.
 
+- **Fixed: the built-in X server on Windows could be given up too early**
+  on slow computers (software graphics); it now gets 30 s to start, and
+  the message quotes its own last error.
+
 - **Saved serial sessions.** New session → **Serial** keeps the port,
   speed, data bits, parity, stop bits and flow control with a name, folder,
   tags and icon; clicking it opens the console.

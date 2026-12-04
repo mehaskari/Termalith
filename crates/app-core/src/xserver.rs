@@ -300,6 +300,9 @@ pub fn last_error(log: &str) -> Option<String> {
     (!capped.is_empty()).then_some(capped)
 }
 
+/// How long a started X server may take to open display :0.
+const START_WAIT: Duration = Duration::from_secs(30);
+
 /// Starts `program` on :0 with `auth` and waits until it accepts `cookie`.
 fn start(program: &XServerProgram, auth: &Path, cookie: &[u8]) -> Result<Child, String> {
     // Its error output goes to a log next to the auth file, so a failure
@@ -317,7 +320,8 @@ fn start(program: &XServerProgram, auth: &Path, cookie: &[u8]) -> Result<Child, 
         Some(line) => format!("{what}: {line}"),
         None => what.to_owned(),
     };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Software Vulkan on a slow machine can take more than 10 s.
+    let deadline = Instant::now() + START_WAIT;
     let addr = SocketAddr::from(([127, 0, 0, 1], DISPLAY_PORT));
     loop {
         if !matches!(child.try_wait(), Ok(None)) {
@@ -328,7 +332,10 @@ fn start(program: &XServerProgram, auth: &Path, cookie: &[u8]) -> Result<Child, 
         }
         if Instant::now() > deadline {
             let _ = child.kill();
-            return Err("did not open display :0 within 10 s".into());
+            return Err(why(&format!(
+                "did not open display :0 within {} s",
+                START_WAIT.as_secs()
+            )));
         }
         std::thread::sleep(Duration::from_millis(100));
     }

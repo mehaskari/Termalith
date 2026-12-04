@@ -3552,3 +3552,20 @@ kbd {
   margin: -4px 0 4px 24px;
   width: calc(100% - 24px);
 }
+
+/* Terminal right-click menu */
+.terminal-menu {
+  position: fixed;
+  min-width: 210px;
+  z-index: 50;
+}
+.terminal-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.terminal-menu kbd {
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+}

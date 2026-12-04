@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Right-click menu in terminals:** Copy, Paste, Select all, Find, Copy
+  all output, Save output to file and Clear scrollback. With *Right-click
+  pastes* on, Shift+right-click opens it.
+
 - **Select several sessions and edit them at once.** Cmd/Ctrl+click and
   Shift+click select sessions; **Edit…** changes the user name, port,
   folder or credential, or adds tags, for all of them, and they can be

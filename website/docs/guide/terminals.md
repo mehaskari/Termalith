@@ -104,6 +104,10 @@ as text: Enter is `\r`, Tab `\t`, Escape `\e`, a backslash `\\`.
 
 ## Find, copy and links
 
+- **Right-click in a terminal** for *Copy*, *Paste*, *Select all*,
+  *Find…*, *Copy all output*, *Save output to file* and *Clear scrollback*.
+  With *Right-click pastes* on in [Settings](settings.md), a right-click
+  pastes and <kbd>Shift</kbd>+right-click opens the menu.
 - <kbd>Cmd</kbd>+<kbd>F</kbd> (macOS) or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>
   finds text in the scrollback.
 - Copy and paste: <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd>, or

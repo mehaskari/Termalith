@@ -507,6 +507,7 @@ mod tests {
             credential: None,
             updated_at: 0,
             shared: None,
+            position: None,
         }
     }
 

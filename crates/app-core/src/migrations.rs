@@ -314,6 +314,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     // directly" (ignore the proxy in Settings).
     "ALTER TABLE sessions ADD COLUMN keepalive_seconds INTEGER;
      ALTER TABLE sessions ADD COLUMN direct INTEGER NOT NULL DEFAULT 0;",
+    // v30: manual order of sessions inside a folder (NULL: by name).
+    "ALTER TABLE sessions ADD COLUMN position INTEGER;",
 ];
 
 /// Backups kept next to the database, newest last.

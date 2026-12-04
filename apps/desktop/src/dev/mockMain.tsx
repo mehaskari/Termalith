@@ -117,7 +117,7 @@ function send(id: number, text: string) {
 
 function seed(input: Parameters<typeof withSessionDefaults>[0], hasSavedSecret = false) {
   const id = `ses-${String(nextSession++).padStart(24, "0")}`;
-  sessions.set(id, { ...withSessionDefaults(input), id, hasSavedSecret, favorite: false, updatedAt: 0, shared: null });
+  sessions.set(id, { ...withSessionDefaults(input), id, hasSavedSecret, favorite: false, updatedAt: 0, shared: null, position: null });
 }
 
 seed({ name: "web-01", host: "web1.example.com", port: 22, username: "deploy", auth: { kind: "password" }, folder: "Production", tags: ["prod", "web"] });
@@ -314,6 +314,18 @@ mockIPC(
       }
       case "key_public":
         return `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMock ${a.name}`;
+      case "sessions_reorder": {
+        const folder = (a.folder as string | null) || null;
+        const ids = a.ids as string[];
+        if (ids.length === 0) {
+          for (const x of sessions.values()) if ((x.folder ?? null)?.toLowerCase() === folder?.toLowerCase()) x.position = null;
+        }
+        ids.forEach((id, i) => {
+          const x = sessions.get(id);
+          if (x) Object.assign(x, { position: i, folder });
+        });
+        return null;
+      }
       case "credentials_list":
         return [...mockCredentials.values()].map((c) => ({
           ...c,

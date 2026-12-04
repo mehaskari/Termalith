@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Sort sessions by hand.** Drag a session above or below another one to
+  set the order in its folder; **Sort by name** in the folder's menu goes
+  back to alphabetical order.
+
 - **Transfers at once is a setting.** Settings → Connections → *File
   transfers at once* (1–10, default 3).
 

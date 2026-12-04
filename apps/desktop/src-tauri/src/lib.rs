@@ -194,6 +194,7 @@ pub fn run() {
             sessions::session_delete,
             sessions::session_forget_secret,
             sessions::credentials_list,
+            sessions::sessions_reorder,
             sessions::credential_save,
             sessions::credential_delete,
             sessions::ssh_config_preview,

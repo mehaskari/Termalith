@@ -479,6 +479,10 @@ pub struct SessionRecord {
     /// Comes from a shared session file (that source's id): read-only here,
     /// replaced on every sync.
     pub shared: Option<String>,
+    /// Place in its folder when sorted by hand; `None` sorts by name after
+    /// the placed ones.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub position: Option<i64>,
 }
 
 fn validate_text(field: &'static str, v: &str, max: usize) -> Result<(), AppError> {
@@ -744,7 +748,7 @@ impl SessionStore {
     pub fn list(&self) -> Result<Vec<SessionRecord>, AppError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct, position
              FROM sessions ORDER BY folder IS NOT NULL, folder COLLATE NOCASE, name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], row_to_record)?;
@@ -755,7 +759,7 @@ impl SessionStore {
     pub fn get(&self, id: &SessionId) -> Result<SessionRecord, AppError> {
         let conn = self.conn();
         conn.query_row(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct, position
              FROM sessions WHERE id = ?1",
             [id.as_str()],
             row_to_record,
@@ -957,6 +961,38 @@ impl SessionStore {
         Ok(())
     }
 
+    /// Puts sessions `ids` into `folder` in this order (manual sorting);
+    /// with no ids, the sessions of `folder` go back to sorting by name.
+    pub fn reorder(&self, folder: Option<&str>, ids: &[SessionId]) -> Result<(), AppError> {
+        let folder = folder
+            .filter(|f| !f.trim().is_empty())
+            .map(crate::folders::normalize_folder)
+            .transpose()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if ids.is_empty() {
+            tx.execute(
+                "UPDATE sessions SET position = NULL
+                 WHERE (folder IS NULL AND ?1 IS NULL) OR folder = ?1 COLLATE NOCASE",
+                params![folder],
+            )?;
+        }
+        for (i, id) in ids.iter().enumerate() {
+            let n = tx.execute(
+                "UPDATE sessions SET position = ?2, folder = ?3 WHERE id = ?1 AND shared_source IS NULL",
+                params![id.as_str(), i64::try_from(i).unwrap_or(i64::MAX), folder],
+            )?;
+            if n == 0 {
+                return Err(AppError::invalid(
+                    "order",
+                    "a session does not exist or is read-only",
+                ));
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn set_favorite(&self, id: &SessionId, favorite: bool) -> Result<(), AppError> {
         let n = self.conn().execute(
             "UPDATE sessions SET favorite = ?2 WHERE id = ?1",
@@ -1062,6 +1098,7 @@ fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SessionRecord
         },
         updated_at: r.get(9)?,
         shared: r.get(22)?,
+        position: r.get(31)?,
     }))
 }
 
@@ -1266,6 +1303,49 @@ mod tests {
         let other = SessionStore::open_in_memory().unwrap();
         crate::import_sessions(&other, &json).unwrap();
         assert_eq!(other.list().unwrap()[0].input.serial, s.serial);
+    }
+
+    #[test]
+    fn sessions_are_sorted_by_hand_and_back_by_name() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for n in ["a", "b", "c"] {
+            let mut s = input();
+            s.name = n.into();
+            s.folder = Some("Lab".into());
+            ids.push(store.create(&s).unwrap().id);
+        }
+        let mut other = input();
+        other.name = "elsewhere".into();
+        let moved = store.create(&other).unwrap().id;
+        store
+            .reorder(
+                Some("lab"),
+                &[ids[2].clone(), moved.clone(), ids[0].clone()],
+            )
+            .unwrap();
+        let pos = |id: &SessionId| store.get(id).unwrap().position;
+        assert_eq!(
+            (pos(&ids[2]), pos(&moved), pos(&ids[0]), pos(&ids[1])),
+            (Some(0), Some(1), Some(2), None)
+        );
+        assert_eq!(
+            store.get(&moved).unwrap().input.folder.as_deref(),
+            Some("lab")
+        );
+
+        store.move_session(&ids[2], Some("Other")).unwrap();
+        assert_eq!(pos(&ids[2]), None, "a moved session is sorted by name");
+        store.reorder(Some("Lab"), &[]).unwrap();
+        assert_eq!(pos(&moved), None);
+        assert!(
+            store
+                .reorder(
+                    None,
+                    &[SessionId::parse("ses-000000000000000000000000").unwrap()]
+                )
+                .is_err()
+        );
     }
 
     #[test]

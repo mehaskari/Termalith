@@ -45,6 +45,7 @@ import {
   onLocalNetworkBlocked,
   serialSummary,
   splitTerminal,
+  reorderSessions,
   updateSession,
   startLog,
   stopLog,
@@ -725,6 +726,7 @@ export function App() {
         onMoveSession={(s, folder) => moveSession(s.id, folder).then(refresh, failed)}
         onImport={() => setImporting(true)}
         onToggleFavorite={(s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e)))}
+        onReorder={(folder, ids) => void reorderSessions(folder, ids).then(refresh, failed)}
         onExportFolder={(path) => {
           setExportFolder(path);
           setTransferMode("export");

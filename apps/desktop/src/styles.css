@@ -3569,3 +3569,11 @@ kbd {
   font: inherit;
   font-size: 11px;
 }
+
+/* Manual order: where a dragged session lands */
+.session-item.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.session-item.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}

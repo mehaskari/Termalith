@@ -21,7 +21,12 @@ updatedAt: number,
  * Comes from a shared session file (that source's id): read-only here,
  * replaced on every sync.
  */
-shared: string | null, name: string, host: string, port: number, username: string, auth: AuthMethod, folder: string | null, 
+shared: string | null, 
+/**
+ * Place in its folder when sorted by hand; `None` sorts by name after
+ * the placed ones.
+ */
+position: number | null, name: string, host: string, port: number, username: string, auth: AuthMethod, folder: string | null, 
 /**
  * Saved session to tunnel through (OpenSSH `ProxyJump`).
  */

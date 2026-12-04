@@ -218,6 +218,9 @@ export const createSession = (input: SessionInput) =>
 export const updateSession = (id: string, input: SessionInput) =>
   invoke<SessionRecord>("session_update", { id, input });
 export const deleteSession = (id: string) => invoke<void>("session_delete", { id });
+/** Puts sessions into `folder` in this order; no ids sorts the folder by name again. */
+export const reorderSessions = (folder: string | null, ids: string[]) =>
+  invoke<void>("sessions_reorder", { folder, ids });
 export const forgetSessionSecret = (id: string) => invoke<void>("session_forget_secret", { id });
 
 // ---------------------------------------------------------------- SSH

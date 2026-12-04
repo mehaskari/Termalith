@@ -17,7 +17,7 @@ export interface BulkChanges {
 
 /** A session's editable fields with `changes` applied. */
 export function applyBulk(s: SessionRecord, changes: BulkChanges): SessionInput {
-  const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, shared: _s, ...input } = s;
+  const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, shared: _s, position: _p, ...input } = s;
   const next: SessionInput = { ...input };
   if (changes.username !== undefined) next.username = changes.username;
   if (changes.port !== undefined) next.port = changes.port;

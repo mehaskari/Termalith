@@ -564,3 +564,21 @@ pub async fn credential_delete(state: State<'_, AppState>, id: String) -> Result
     let id = app_core::CredentialId::parse(&id)?;
     Ok(state.connector.delete_credential(&id).await?)
 }
+
+/// Sorts sessions by hand: puts `ids` into `folder` in this order; no ids
+/// sorts that folder by name again.
+#[tauri::command]
+pub fn sessions_reorder(
+    state: State<'_, AppState>,
+    folder: Option<String>,
+    ids: Vec<String>,
+) -> Result<(), IpcError> {
+    if ids.len() > 100_000 {
+        return Err(IpcError::internal("too many sessions"));
+    }
+    let ids = ids
+        .iter()
+        .map(|id| SessionId::parse(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(state.connector.sessions.reorder(folder.as_deref(), &ids)?)
+}

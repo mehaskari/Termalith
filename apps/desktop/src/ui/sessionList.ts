@@ -161,6 +161,32 @@ export function allFolderPaths(sessions: SessionRecord[], stored: string[] = [])
  * before loose sessions at each level; sessions sort by name. `stored`
  * adds folders that have no sessions (yet).
  */
+/** Hand-placed sessions first, in their order; the rest by name. */
+export function compareSessions(
+  a: { name: string; position?: number | null },
+  b: { name: string; position?: number | null },
+): number {
+  const pa = a.position ?? null;
+  const pb = b.position ?? null;
+  if (pa !== null && pb !== null && pa !== pb) return pa - pb;
+  if (pa !== null && pb === null) return -1;
+  if (pa === null && pb !== null) return 1;
+  return BY_NAME.compare(a.name, b.name);
+}
+
+/**
+ * The order of a folder's sessions after dropping `moved` before or after
+ * `target` (ids). `siblings` are the target folder's sessions in their
+ * current order.
+ */
+export function orderAfterDrop(siblings: string[], moved: string, target: string, after: boolean): string[] {
+  const rest = siblings.filter((id) => id !== moved);
+  const i = rest.indexOf(target);
+  if (i < 0) return [...rest, moved];
+  rest.splice(after ? i + 1 : i, 0, moved);
+  return rest;
+}
+
 export function buildTree(sessions: SessionRecord[], stored: string[] = []): FolderNode {
   const root: FolderNode = { name: "", path: "", folders: [], sessions: [], total: 0 };
   const byName = (a: { name: string }, b: { name: string }) => BY_NAME.compare(a.name, b.name);
@@ -182,7 +208,7 @@ export function buildTree(sessions: SessionRecord[], stored: string[] = []): Fol
   for (const s of sessions) walk(s.folder, true).sessions.push(s);
   const sort = (n: FolderNode) => {
     n.folders.sort(byName);
-    n.sessions.sort(byName);
+    n.sessions.sort(compareSessions);
     n.folders.forEach(sort);
   };
   sort(root);

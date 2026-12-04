@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRecord } from "../terminal/api";
 import {
+  compareSessions,
+  orderAfterDrop,
   authLabel,
   emptyForm,
   filterSessions,
@@ -31,8 +33,27 @@ function s(name: string, folder: string | null, host = "10.0.0.1", username = "r
     favorite: false,
     updatedAt: 0,
     shared: null,
+    position: null,
   };
 }
+
+describe("manual order", () => {
+  it("puts placed sessions first, in order, then the rest by name", () => {
+    const list = [
+      { name: "b", position: null },
+      { name: "z", position: 1 },
+      { name: "a", position: null },
+      { name: "y", position: 0 },
+    ];
+    expect([...list].sort(compareSessions).map((x) => x.name)).toEqual(["y", "z", "a", "b"]);
+  });
+
+  it("inserts a dropped session before or after the target", () => {
+    expect(orderAfterDrop(["a", "b", "c"], "c", "a", false)).toEqual(["c", "a", "b"]);
+    expect(orderAfterDrop(["a", "b", "c"], "a", "c", true)).toEqual(["b", "c", "a"]);
+    expect(orderAfterDrop(["a", "b"], "x", "b", false)).toEqual(["a", "x", "b"]);
+  });
+});
 
 describe("groupSessions", () => {
   it("sorts folders and names case-insensitively, ungrouped last", () => {

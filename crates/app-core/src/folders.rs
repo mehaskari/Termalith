@@ -230,7 +230,8 @@ impl SessionStore {
     pub fn move_session(&self, id: &SessionId, folder: Option<&str>) -> Result<(), AppError> {
         let folder = folder.map(normalize_folder).transpose()?;
         let n = self.conn().execute(
-            "UPDATE sessions SET folder = ?2 WHERE id = ?1",
+            // A moved session joins the new folder's name order.
+            "UPDATE sessions SET folder = ?2, position = NULL WHERE id = ?1",
             params![id.as_str(), folder],
         )?;
         if n == 0 {

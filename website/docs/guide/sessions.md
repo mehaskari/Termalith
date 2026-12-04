@@ -107,6 +107,10 @@ running Termalith is not reused.
 - Drag a session or a whole folder onto another folder to move it, or onto
   empty space to move it to the top level. **Move to folder…** in the menu
   does the same without a mouse.
+- **Your own order:** drag a session onto another session to put it just
+  above or below it (a line shows where); that folder then keeps your
+  order, and sessions you add later come after the placed ones, by name.
+  **Sort by name** in the folder's menu goes back to alphabetical order.
 - In the session dialog, the **Folder** field suggests existing folders;
   `/` makes subfolders, e.g. `Production/DB`.
 

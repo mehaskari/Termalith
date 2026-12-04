@@ -84,6 +84,7 @@ fn main() {
             "session_delete",
             "session_forget_secret",
             "credentials_list",
+            "sessions_reorder",
             "credential_save",
             "credential_delete",
             "sftp_home",

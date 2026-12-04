@@ -86,6 +86,7 @@
     "allow-session-delete",
     "allow-session-forget-secret",
     "allow-credentials-list",
+    "allow-sessions-reorder",
     "allow-credential-save",
     "allow-credential-delete",
     "allow-sftp-home",

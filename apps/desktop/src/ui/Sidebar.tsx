@@ -19,8 +19,7 @@ import {
   normalizeFolder,
   opensTerminal,
   parentFolder,
-  targetLabel,
-} from "./sessionList";
+  targetLabel, compareSessions, orderAfterDrop } from "./sessionList";
 
 const COLLAPSED_KEY = "termalith.collapsedFolders";
 const FAVORITES = "\u0000favorites";
@@ -75,6 +74,8 @@ interface Props {
   onBulkDelete: (sessions: SessionRecord[]) => void;
   /** Exports one folder with its subfolders. */
   onExportFolder: (path: string) => void;
+  /** Sorts by hand: these session ids, in this order, in `folder`; [] sorts by name. */
+  onReorder: (folder: string | null, ids: string[]) => void;
   /** Link lights of sessions with open tabs. */
   links?: Map<string, LinkState>;
 }
@@ -94,6 +95,8 @@ interface DragState {
   y: number;
   /** Folder path under the pointer ("" = top level), or null for no valid target. */
   target: string | null;
+  /** A session row under the pointer: drop before or after it (manual order). */
+  row?: { id: string; after: boolean } | null;
 }
 
 /** Closes a floating menu on outside click or Escape. */
@@ -359,6 +362,9 @@ export function Sidebar(p: Props) {
         : []),
       "sep",
       ...(inside.length > 0 ? [{ label: `Export folder (${inside.length})…`, run: () => p.onExportFolder(node.path) }] : []),
+      ...(node.sessions.some((x) => x.position !== null && x.position !== undefined)
+        ? [{ label: "Sort by name", run: () => p.onReorder(node.path, []) }]
+        : []),
       { label: "Icon…", run: () => setIconFor(node.path) },
       { label: "Rename", run: () => setEditing({ kind: "rename", path: node.path }) },
       { label: "Move to folder…", run: () => setMoving({ kind: "folder", path: node.path }) },
@@ -378,6 +384,15 @@ export function Sidebar(p: Props) {
 
   // ---- drag and drop (pointer-based: HTML5 DnD conflicts with the window's file drop)
   const pending = useRef<{ item: DragItem; label: string; x: number; y: number } | null>(null);
+  /** The session row under the pointer, for dropping a session before or after it. */
+  const rowAt = (x: number, y: number, item: DragItem): { id: string; after: boolean } | null => {
+    if (item.kind !== "session" || item.session.shared) return null;
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-row]");
+    const id = el?.dataset.row;
+    if (!el || !id || id === item.session.id) return null;
+    const r = el.getBoundingClientRect();
+    return { id, after: y > r.top + r.height / 2 };
+  };
   const dropTarget = (x: number, y: number, item: DragItem): string | null => {
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop]");
     if (!el) return null;
@@ -396,7 +411,8 @@ export function Sidebar(p: Props) {
       const start = pending.current;
       if (!start) return;
       if (!dragRef.current && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6) return;
-      updateDrag({ ...start, x: e.clientX, y: e.clientY, target: dropTarget(e.clientX, e.clientY, start.item) });
+      const row = rowAt(e.clientX, e.clientY, start.item);
+      updateDrag({ ...start, x: e.clientX, y: e.clientY, row, target: row ? null : dropTarget(e.clientX, e.clientY, start.item) });
     };
     const up = (e: PointerEvent) => {
       pending.current = null;
@@ -406,8 +422,21 @@ export function Sidebar(p: Props) {
       setTimeout(() => {
         suppressClick.current = false;
       }, 0);
+      const row = rowAt(e.clientX, e.clientY, current.item);
       const target = dropTarget(e.clientX, e.clientY, current.item);
       updateDrag(null);
+      if (row && current.item.kind === "session") {
+        const over = p.sessions.find((x) => x.id === row.id);
+        if (over && !over.shared) {
+          const folder = normalizeFolder(over.folder);
+          const siblings = p.sessions
+            .filter((x) => normalizeFolder(x.folder).toLowerCase() === folder.toLowerCase())
+            .sort(compareSessions)
+            .map((x) => x.id);
+          p.onReorder(folder || null, orderAfterDrop(siblings, current.item.session.id, row.id, row.after));
+          return;
+        }
+      }
       if (target === null) return;
       if (current.item.kind === "session") p.onMoveSession(current.item.session, target || null);
       else moveFolder(current.item.path, target);
@@ -446,7 +475,8 @@ export function Sidebar(p: Props) {
     return (
       <li
         key={rowKey}
-        className={`session-item ${drag?.item.kind === "session" && drag.item.session.id === s.id ? "dragging" : ""} ${selected.has(s.id) ? "selected" : ""}`}
+        data-row={inFavorites || s.shared ? undefined : s.id}
+        className={`session-item ${drag?.item.kind === "session" && drag.item.session.id === s.id ? "dragging" : ""} ${selected.has(s.id) ? "selected" : ""} ${!inFavorites && drag?.row?.id === s.id ? (drag.row.after ? "drop-after" : "drop-before") : ""}`}
         onContextMenu={(e) => openMenu(e, rowMenu(s))}
         onPointerEnter={() => setActiveRow(rowKey)}
         onFocus={() => setActiveRow(rowKey)}

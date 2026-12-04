@@ -16,6 +16,7 @@ const rec = (name: string, extra: Partial<SessionRecord> = {}): SessionRecord =>
   favorite: false,
   updatedAt: 0,
   shared: null,
+  position: null,
   ...extra,
 });
 

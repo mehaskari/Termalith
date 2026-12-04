@@ -11,6 +11,7 @@ function rec(patch: Partial<SessionRecord> = {}): SessionRecord {
     favorite: true,
     updatedAt: 5,
     shared: null,
+    position: null,
     tags: ["core"],
     ...patch,
   };

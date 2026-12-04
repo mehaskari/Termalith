@@ -29,6 +29,15 @@ import { AckBatcher, SerialQueue, chunkInput } from "./flow";
 import { connectFailureLines, describeError, describeExit } from "./messages";
 import { pasteWarnings, revealHidden } from "./pasteCheck";
 import { Dialog } from "../ui/Dialog";
+import { focusFirstItem, menuKeyDown } from "../ui/menuKeys";
+import { isMacPlatform } from "../ui/shortcuts";
+
+type TerminalAction = "find" | "copy" | "paste" | "save" | "move" | "selectAll" | "clear" | "copyAll";
+
+/** Keys shown next to the right-click menu items. */
+const MENU_KEYS: Partial<Record<TerminalAction, string>> = isMacPlatform()
+  ? { copy: "⌘C", paste: "⌘V", find: "⌘F" }
+  : { copy: "Ctrl+Shift+C", paste: "Ctrl+Shift+V", find: "Ctrl+Shift+F" };
 
 
 interface Props {
@@ -280,15 +289,21 @@ export function TerminalView({
     };
   }, []);
 
-  // Shortcut commands (find / copy / paste) for this terminal.
-  useEffect(() => {
-    if (!command) return;
+  /** Runs a terminal action (shortcut or right-click menu). */
+  const runAction = (action: TerminalAction) => {
     const term = termRef.current;
     if (!term) return;
-    if (command.action === "find") {
+    if (action === "selectAll") {
+      term.selectAll();
+    } else if (action === "clear") {
+      // Keeps the current line (the prompt), like Cmd+K in macOS terminals.
+      term.clear();
+    } else if (action === "copyAll") {
+      void navigator.clipboard.writeText(bufferLines(term).join("\n")).catch(() => {});
+    } else if (action === "find") {
       setFindOpen(true);
       requestAnimationFrame(() => findInput.current?.select());
-    } else if (command.action === "move") {
+    } else if (action === "move") {
       const { id } = terminalRef.current;
       const { label: name, onNotice: notify, onMoved: moved } = callbacks.current;
       if (id === null || terminalRef.current.moved) return;
@@ -300,7 +315,7 @@ export function TerminalView({
         },
         (e) => notify?.(`Could not move the terminal: ${isIpcError(e) ? e.message : String(e)}`),
       );
-    } else if (command.action === "save") {
+    } else if (action === "save") {
       // Scrollback plus screen, as plain text (no escape sequences).
       const lines = bufferLines(term);
       const { label: name, onNotice: notify } = callbacks.current;
@@ -308,15 +323,44 @@ export function TerminalView({
         (path) => notify?.(`Terminal output saved: ${path}`),
         (e) => notify?.(`Could not save the output: ${isIpcError(e) ? e.message : String(e)}`),
       );
-    } else if (command.action === "copy") {
+    } else if (action === "copy") {
       const sel = term.getSelection();
       if (sel) void navigator.clipboard.writeText(sel).catch(() => {});
     } else {
       void navigator.clipboard.readText().then((t) => pasteRef.current(t), () => {});
     }
+  };
+  const actionRef = useRef(runAction);
+  actionRef.current = runAction;
+
+  // Shortcut commands (find / copy / paste) for this terminal.
+  useEffect(() => {
+    if (command) actionRef.current(command.action);
     // Only react to new requests.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [command?.seq]);
+
+  /** Right-click menu: where it opens and whether text is selected. */
+  const [menu, setMenu] = useState<{ x: number; y: number; selection: boolean } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeMenu = () => {
+    setMenu(null);
+    termRef.current?.focus();
+  };
+  useEffect(() => {
+    if (!menu) return;
+    focusFirstItem(menuRef.current);
+    const down = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    window.addEventListener("mousedown", down);
+    window.addEventListener("blur", closeMenu);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("blur", closeMenu);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu]);
 
   const find = (backwards: boolean) => {
     const s = searchRef.current;
@@ -364,12 +408,23 @@ export function TerminalView({
     return () => d.dispose();
   }, [settings.copyOnSelect]);
 
+  // Right-click opens the terminal menu; with "Right-click pastes" it
+  // pastes instead, and Shift+right-click still opens the menu.
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !settings.rightClickPaste) return;
+    if (!host) return;
     const onContext = (e: MouseEvent) => {
       e.preventDefault();
-      void navigator.clipboard.readText().then((t) => pasteRef.current(t), () => {});
+      if (settings.rightClickPaste && !e.shiftKey) {
+        void navigator.clipboard.readText().then((t) => pasteRef.current(t), () => {});
+        return;
+      }
+      const selection = !!termRef.current?.hasSelection();
+      setMenu({
+        x: Math.min(e.clientX, window.innerWidth - 230),
+        y: Math.max(8, Math.min(e.clientY, window.innerHeight - 280)),
+        selection,
+      });
     };
     host.addEventListener("contextmenu", onContext);
     return () => host.removeEventListener("contextmenu", onContext);
@@ -388,6 +443,52 @@ export function TerminalView({
   return (
     <div className="terminal-wrap">
       <div ref={hostRef} className="terminal-host" />
+      {menu && (
+        <div
+          ref={menuRef}
+          className="menu context-menu terminal-menu"
+          role="menu"
+          aria-label="Terminal"
+          style={{ left: menu.x, top: menu.y }}
+          onKeyDown={(e) => menuKeyDown(e, closeMenu)}
+        >
+          {(
+            [
+              ["copy", "Copy", !menu.selection],
+              ["paste", "Paste", false],
+              ["selectAll", "Select all", false],
+              "sep",
+              ["find", "Find…", false],
+              ["copyAll", "Copy all output", false],
+              ["save", "Save output to file", false],
+              "sep",
+              ["clear", "Clear scrollback", false],
+            ] as const
+          ).map((item, i) =>
+            item === "sep" ? (
+              // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity
+              <hr key={`sep-${i}`} />
+            ) : (
+              <button
+                key={item[0]}
+                type="button"
+                role="menuitem"
+                aria-label={item[1]}
+                disabled={item[2]}
+                onClick={() => {
+                  const action = item[0];
+                  setMenu(null);
+                  runAction(action);
+                  if (action !== "find") termRef.current?.focus();
+                }}
+              >
+                <span>{item[1]}</span>
+                {MENU_KEYS[item[0]] && <kbd>{MENU_KEYS[item[0]]}</kbd>}
+              </button>
+            ),
+          )}
+        </div>
+      )}
       {pendingPaste && (
         <Dialog
           title="Paste this?"

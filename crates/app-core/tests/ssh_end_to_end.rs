@@ -83,6 +83,7 @@ fn key_session(r: &Rig) -> app_core::SessionRecord {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         })
         .unwrap()
 }
@@ -206,6 +207,7 @@ async fn password_sessions_without_secret_ask_for_one() {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         })
         .unwrap();
     let res = r
@@ -483,6 +485,7 @@ async fn secret_is_saved_only_after_a_successful_connection() {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         })
         .unwrap();
     let provided = |s: &str| PasswordInput::Provided {
@@ -1177,6 +1180,7 @@ async fn agent_session_without_an_agent_explains_why() {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         })
         .unwrap();
     // The rig's connector has `agent: None`.
@@ -1225,6 +1229,7 @@ async fn saved_session_behind_a_jump_host() {
         legacy_ssh: false,
         telnet_login: false,
         implicit_tls: false,
+        credential_id: None,
     };
     let target = r.connector.sessions.create(&behind).unwrap();
 
@@ -1286,6 +1291,7 @@ async fn saved_session_behind_a_jump_host() {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         })
         .unwrap();
     behind.jump_via = Some(pw_bastion.id);
@@ -1745,5 +1751,68 @@ async fn missing_user_name_is_asked_and_kept_on_request() {
     assert_eq!(
         r.connector.sessions.get(&rec.id).unwrap().input.username,
         r.sshd.user
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_credential_supplies_user_and_password() {
+    let Some(mut r) = rig() else { return };
+    let rec = key_session(&r);
+    let (cid, cref) = r
+        .connector
+        .sessions
+        .create_credential("lab", &r.sshd.user)
+        .unwrap();
+    let mut input = rec.input.clone();
+    input.username = "someone-else".into();
+    input.credential_id = Some(cid.clone());
+    r.connector.sessions.update(&rec.id, &input).unwrap();
+
+    let c = r.connector.clone();
+    let id = rec.id.clone();
+    let connecting = tokio::spawn(async move {
+        c.connect(ConnectRequest::Saved {
+            id,
+            secret: PasswordInput::None,
+            login_as: None,
+        })
+        .await
+    });
+    let prompt = r.prompts.recv().await.unwrap();
+    r.broker
+        .respond(prompt.request_id, HostKeyDecision::AcceptAndSave);
+    let ok = connecting.await.unwrap().expect("credential user logs in");
+    ok.session.disconnect().await.unwrap();
+
+    // A password saved after a login goes to the credential, for every
+    // session that uses it.
+    let typed = zeroize::Zeroizing::new(format!("p-{}", std::process::id()));
+    assert!(
+        r.connector
+            .remember(&rec.id, Some(cref.clone()), Some(typed.clone()), true)
+            .await
+            .is_none()
+    );
+    let list = r.connector.sessions.list_credentials().unwrap();
+    assert!(list[0].has_password);
+    assert_eq!(
+        r.connector
+            .saved_secret(Some(cref.clone()))
+            .await
+            .map(|s| s.to_string()),
+        Some(typed.to_string())
+    );
+    assert!(!r.connector.sessions.get(&rec.id).unwrap().has_saved_secret);
+
+    r.connector.delete_credential(&cid).await.unwrap();
+    assert_eq!(r.connector.saved_secret(Some(cref)).await, None);
+    assert_eq!(
+        r.connector
+            .sessions
+            .get(&rec.id)
+            .unwrap()
+            .input
+            .credential_id,
+        None
     );
 }

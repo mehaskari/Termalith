@@ -219,6 +219,7 @@ pub fn parse_filezilla(text: &str) -> Result<(Vec<ImportCandidate>, Vec<String>)
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls,
+            credential_id: None,
         };
         if let Err(e) = input.validate() {
             notes.push(format!("{name}: {e}"));

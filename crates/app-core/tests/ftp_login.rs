@@ -68,6 +68,7 @@ fn session(addr: &str, protocol: SessionProtocol) -> SessionInput {
         legacy_ssh: false,
         telnet_login: false,
         implicit_tls: false,
+        credential_id: None,
     }
 }
 

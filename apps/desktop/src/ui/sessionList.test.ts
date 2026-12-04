@@ -64,7 +64,7 @@ describe("parseForm", () => {
     const r = parseForm(base, { requireName: true });
     expect(r).toEqual({
       ok: true,
-      value: { name: "web", host: "example.com", port: 22, username: "me", auth: { kind: "password" }, folder: null, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false },
+      value: { name: "web", host: "example.com", port: 22, username: "me", auth: { kind: "password" }, folder: null, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false, credentialId: null },
     });
   });
 
@@ -102,11 +102,23 @@ describe("parseForm", () => {
     }
   });
 
+  it("keeps a credential, except for Mosh and Telnet without automatic login", () => {
+    const credentialId = "cred-000000000000000000000001";
+    const r = parseForm({ ...base, username: "", credentialId }, { requireName: true });
+    expect(r.ok && r.value.credentialId).toBe(credentialId);
+    expect(parseForm({ ...base, mosh: true, credentialId }, { requireName: true })).toMatchObject({ value: { credentialId: null } });
+    const telnet = { ...withProtocol(base, "telnet"), credentialId };
+    expect(parseForm(telnet, { requireName: true })).toMatchObject({ value: { credentialId: null } });
+    expect(parseForm({ ...telnet, username: "", telnetLogin: true }, { requireName: true })).toMatchObject({
+      value: { credentialId, telnetLogin: true },
+    });
+  });
+
   it("round-trips through formFromSession", () => {
     const rec = s("web", "prod");
     const r = parseForm(formFromSession(rec), { requireName: true });
     expect(r.ok && r.value).toEqual({
-      name: rec.name, host: rec.host, port: rec.port, username: rec.username, auth: rec.auth, folder: rec.folder, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false,
+      name: rec.name, host: rec.host, port: rec.port, username: rec.username, auth: rec.auth, folder: rec.folder, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false, credentialId: null,
     });
   });
 });

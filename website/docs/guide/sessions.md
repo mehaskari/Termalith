@@ -47,6 +47,29 @@ Serial consoles and local terminals are opened from the rail on the left
   `ssh://me@host:2222`. **Connect** opens SSH at once (not saved); the
   other types open **New session** filled in, ready to save.
 
+## Shared credentials
+
+When many devices share one login (switches, routers, a team account), save
+it once as a **credential** and let the sessions use it: when the password
+changes, you change it in one place.
+
+- In a session's editor, **Credential** lists your credentials; **Manage…**
+  opens the list, where **New credential…** asks for a name, a user name
+  and (optionally) the password. *Edit* changes them; an empty *New
+  password* keeps the saved one, and *Forget the saved password* removes it.
+- A session using a credential logs in with the credential's user name and
+  password instead of its own (the *Username* field shows the credential's).
+  It works for SSH, Telnet automatic login, FTP/FTPS, S3, RDP and VNC; Mosh
+  sessions log in with their own ssh.
+- If the saved password is missing or refused, Termalith asks; with *Save
+  in the system keychain* the new password replaces the credential's, for
+  every session using it.
+- Passwords are kept like session passwords: in the system keychain, or
+  encrypted with the [master password](passwords-and-data.md#master-password).
+  Credentials are not part of session exports.
+- Deleting a credential deletes its password; its sessions go back to their
+  own user name.
+
 ## Open from a shortcut or a script
 
 Start Termalith with a switch to open sessions right away (instead of the

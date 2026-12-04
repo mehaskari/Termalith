@@ -54,7 +54,7 @@ pub async fn desktop_open(
     password: Option<String>,
 ) -> Result<DesktopInfo, IpcError> {
     let id = SessionId::parse(&session_id)?;
-    let rec = state.connector.sessions.get(&id)?;
+    let rec = state.connector.sessions.get_for_connect(&id)?;
     let protocol = match rec.input.protocol {
         SessionProtocol::Rdp => Protocol::Rdp,
         SessionProtocol::Vnc => Protocol::Vnc,
@@ -234,7 +234,7 @@ pub async fn embedded_open(
         save_password,
     } = login;
     let id = SessionId::parse(&session_id)?;
-    let rec = state.connector.sessions.get(&id)?;
+    let rec = state.connector.sessions.get_for_connect(&id)?;
     let protocol = match rec.input.protocol {
         SessionProtocol::Rdp => Protocol::Rdp,
         SessionProtocol::Vnc => Protocol::Vnc,

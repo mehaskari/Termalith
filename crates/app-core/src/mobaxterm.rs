@@ -128,6 +128,7 @@ pub fn parse_mobaxterm(text: &str) -> (Vec<ImportCandidate>, Vec<String>) {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         };
         if let Err(e) = input.validate() {
             notes.push(format!("{label}: {e}"));

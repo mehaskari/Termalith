@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Shared credentials.** Save a user name and password once as a
+  credential (session editor → *Credential* → **Manage…**) and use it in
+  many sessions; a changed password is entered once for all of them.
+  Passwords stay in the system keychain or the master-password vault.
+
 - **SSH user name optional, and Connect as….** A saved SSH session may
   leave the user name empty; Termalith asks for it when you connect, and
   can save it on the session. **Connect as…** in a session's menu logs in

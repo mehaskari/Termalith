@@ -29,6 +29,13 @@ Serial consoles and local terminals are opened from the rail on the left
   (favorite), ⇅ (browse files, for SSH), ✎ (edit) and ⋯ (more: duplicate,
   move, delete).
 - Click a session, or select it and press <kbd>Enter</kbd>, to connect.
+- **Select several sessions:** <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+click adds
+  or removes a session, <kbd>Shift</kbd>+click selects a range. A bar above
+  the list shows how many are selected; **Edit…** changes their user name,
+  port, folder or credential, or adds tags, all at once (only ticked fields
+  change). Right-click a selected session (or **More**) for *Connect all*,
+  *Open all and type into them at once*, *Delete N sessions…* and *Clear
+  selection*; <kbd>Esc</kbd> clears it too.
 - **User name optional for SSH:** leave *Username* empty and Termalith
   asks *Log in to … as:* each time you connect. Tick **Save as this
   session's user name** to keep the name you type.

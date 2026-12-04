@@ -106,11 +106,12 @@ import { useUserPrompts } from "./app/useUserPrompts";
 import { useLegacyPrompts } from "./app/useLegacyPrompts";
 import { LegacyAlgorithmsDialog } from "./ui/LegacyAlgorithmsDialog";
 import { UserNameDialog } from "./ui/UserNameDialog";
+import { BulkEditDialog, applyBulk } from "./ui/BulkEditDialog";
 import { UpdateToast, dismissedVersion } from "./ui/UpdateToast";
 import { SessionIconGlyph } from "./ui/sessionIcons";
 import { Sidebar } from "./ui/Sidebar";
 import { type TypedConnection, parseTypedConnection } from "./ui/commandLine";
-import { applyTypedConnection, emptyForm, normalizeFolder, parseForm, targetLabel } from "./ui/sessionList";
+import { allFolderPaths, applyTypedConnection, emptyForm, normalizeFolder, parseForm, targetLabel } from "./ui/sessionList";
 
 const RECONNECT_DELAY_MS = 5000;
 
@@ -140,6 +141,8 @@ export function App() {
   const { userRequest, askUser, answerUser } = useUserPrompts();
   const { hostKeyPrompt: currentPrompt, answerHostKey, authPrompt, answerAuth } = useConnectionPrompts();
   const [confirmDelete, setConfirmDelete] = useState<SessionRecord | null>(null);
+  const [bulkEdit, setBulkEdit] = useState<SessionRecord[] | null>(null);
+  const [bulkDelete, setBulkDelete] = useState<SessionRecord[] | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<Tab | null>(null);
   const [confirmClose, setConfirmClose] = useState<Tab | null>(null);
   /** Quitting was held: how many connections are open. */
@@ -720,6 +723,8 @@ export function App() {
         onMoveSession={(s, folder) => moveSession(s.id, folder).then(refresh, failed)}
         onImport={() => setImporting(true)}
         onToggleFavorite={(s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e)))}
+        onBulkEdit={(list) => list.length > 0 && setBulkEdit(list)}
+        onBulkDelete={(list) => list.length > 0 && setBulkDelete(list)}
         onDuplicate={(s) => {
           const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, ...input } = s;
           createSession({ ...input, name: `${s.name} (copy)` }).then(refresh, (e) => setNotice(String(e?.message ?? e)));
@@ -1394,6 +1399,67 @@ export function App() {
             <strong>{confirmClose.title}</strong> is still connected. Closing the tab ends the connection.
           </p>
           <p className="hint">You can turn this question off in Settings → Terminal.</p>
+        </Dialog>
+      )}
+      {bulkEdit && (
+        <BulkEditDialog
+          sessions={bulkEdit}
+          folders={allFolderPaths(sessions, folders)}
+          onCancel={() => setBulkEdit(null)}
+          onApply={async (changes) => {
+            const failed: string[] = [];
+            for (const s of bulkEdit) {
+              try {
+                await updateSession(s.id, applyBulk(s, changes));
+              } catch (e) {
+                failed.push(`${s.name}: ${isIpcError(e) ? e.message : String(e)}`);
+              }
+            }
+            refresh();
+            if (failed.length === 0) {
+              setBulkEdit(null);
+              setNotice(`${bulkEdit.length} sessions changed.`);
+            }
+            return failed;
+          }}
+        />
+      )}
+      {bulkDelete && (
+        <Dialog
+          title={`Delete ${bulkDelete.length} sessions?`}
+          tone="warning"
+          onCancel={() => setBulkDelete(null)}
+          actions={
+            <>
+              <button type="button" onClick={() => setBulkDelete(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  const list = bulkDelete;
+                  setBulkDelete(null);
+                  void Promise.allSettled(list.map((s) => deleteSession(s.id))).then((results) => {
+                    const bad = results.filter((r) => r.status === "rejected").length;
+                    refresh();
+                    setNotice(bad ? `${list.length - bad} deleted, ${bad} could not be deleted.` : `${list.length} sessions deleted.`);
+                  });
+                }}
+              >
+                Delete {bulkDelete.length}
+              </button>
+            </>
+          }
+        >
+          <p>
+            {bulkDelete
+              .slice(0, 8)
+              .map((s) => s.name)
+              .join(", ")}
+            {bulkDelete.length > 8 ? ` and ${bulkDelete.length - 8} more` : ""} will be deleted, with their saved
+            passwords. This cannot be undone.
+          </p>
         </Dialog>
       )}
       {confirmDelete && (

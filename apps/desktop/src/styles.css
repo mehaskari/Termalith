@@ -3527,3 +3527,28 @@ kbd {
 .credential-pick select {
   flex: 1;
 }
+
+/* Several selected sessions */
+.session-item.selected > .session {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 10px 6px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 12px;
+}
+.selection-bar span {
+  flex: 1;
+  font-weight: 600;
+}
+.bulk-edit input,
+.bulk-edit select {
+  margin: -4px 0 4px 24px;
+  width: calc(100% - 24px);
+}

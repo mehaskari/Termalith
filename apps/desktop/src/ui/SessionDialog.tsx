@@ -1,12 +1,15 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
+  type Credential,
   type DesktopClients,
   type SessionInput,
   type SessionProtocol,
   type SessionRecord,
   desktopClients,
   isIpcError,
+  listCredentials,
 } from "../terminal/api";
+import { CredentialsDialog } from "./CredentialsDialog";
 import { Dialog } from "./Dialog";
 import { ProtocolBadge } from "./icons";
 import { IconPicker } from "./sessionIcons";
@@ -30,6 +33,8 @@ interface Props {
   folders?: string[];
   /** Folder for a new session (created from a folder's menu). */
   defaultFolder?: string;
+  /** A secure password store is available (credentials can keep passwords). */
+  canSave?: boolean;
   /** Persist or connect; reject with an IpcError to show it in the form. */
   onSubmit: (value: SessionInput) => Promise<void>;
   onCancel: () => void;
@@ -61,7 +66,17 @@ export const SESSION_TYPES: Array<{ protocol: SessionProtocol; name: string; not
 ];
 const SUBMIT = { create: "Save", edit: "Save", quick: "Connect" };
 
-export function SessionDialog({ mode, initial, editingId, sessions, folders = [], defaultFolder, onSubmit, onCancel }: Props) {
+export function SessionDialog({
+  mode,
+  initial,
+  editingId,
+  sessions,
+  folders = [],
+  defaultFolder,
+  canSave = true,
+  onSubmit,
+  onCancel,
+}: Props) {
   const [form, setForm] = useState<SessionFormState>(
     initial ? formFromSession(initial) : { ...emptyForm(), folder: defaultFolder ?? "" },
   );
@@ -71,6 +86,16 @@ export function SessionDialog({ mode, initial, editingId, sessions, folders = []
   const set = (patch: Partial<SessionFormState>) => setForm((f) => ({ ...f, ...patch }));
   const invalid = (field: string) => (error?.field === field ? true : undefined);
   const [clients, setClients] = useState<DesktopClients | null>(null);
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [managing, setManaging] = useState(false);
+  const loadCredentials = () => listCredentials().then(setCredentials, () => {});
+  useEffect(() => {
+    if (mode !== "quick") void loadCredentials();
+  }, [mode]);
+  const credential = credentials.find((c) => c.id === form.credentialId);
+  // Mosh logs in with its own ssh; Telnet needs one only for automatic login.
+  const credentialApplies =
+    mode !== "quick" && !(form.protocol === "ssh" && form.mosh) && (form.protocol !== "telnet" || form.telnetLogin);
   const ssh = form.protocol === "ssh";
   const shell = ssh && !form.filesOnly;
   const desktop = form.protocol === "rdp" || form.protocol === "vnc";
@@ -229,10 +254,31 @@ export function SessionDialog({ mode, initial, editingId, sessions, folders = []
             onChange={(e) => set({ port: e.target.value })}
           />
         </label>
+        {credentialApplies && (
+          <label>
+            Credential
+            <span className="credential-pick">
+              <select value={form.credentialId} onChange={(e) => set({ credentialId: e.target.value })}>
+                <option value="">None (this session&apos;s own login)</option>
+                {credentials.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.username})
+                  </option>
+                ))}
+                {form.credentialId && !credential && <option value={form.credentialId}>…</option>}
+              </select>
+              <button type="button" onClick={() => setManaging(true)}>
+                Manage…
+              </button>
+            </span>
+          </label>
+        )}
         <label>
           {ssh ? (mode === "quick" ? "Username" : "Username (asked if empty)") : form.protocol === "s3" ? "Access key ID" : "Username (optional)"}
           <input
-            value={form.username}
+            value={credentialApplies && credential ? credential.username : form.username}
+            disabled={credentialApplies && !!credential}
+            title={credentialApplies && credential ? `From the credential ${credential.name}` : undefined}
             spellCheck={false}
             autoCapitalize="off"
             aria-invalid={invalid("username")}
@@ -525,6 +571,15 @@ export function SessionDialog({ mode, initial, editingId, sessions, folders = []
           </p>
         )}
       </form>
+      {managing && (
+        <CredentialsDialog
+          canSave={canSave}
+          onClose={() => {
+            setManaging(false);
+            void loadCredentials();
+          }}
+        />
+      )}
     </Dialog>
   );
 }

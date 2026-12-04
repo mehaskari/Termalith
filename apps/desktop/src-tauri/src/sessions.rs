@@ -469,3 +469,65 @@ pub async fn master_disable(state: State<'_, AppState>, password: String) -> Res
 pub fn master_reset(state: State<'_, AppState>) -> Result<(), IpcError> {
     Ok(state.master.reset()?)
 }
+
+/// Shared credentials (ADR-048), without passwords.
+#[tauri::command]
+pub fn credentials_list(state: State<'_, AppState>) -> Result<Vec<app_core::Credential>, IpcError> {
+    Ok(state.connector.sessions.list_credentials()?)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialSave {
+    /// `None` creates a credential.
+    id: Option<String>,
+    name: String,
+    username: String,
+    /// A new password, saved at once; `None` keeps the current one.
+    password: Option<String>,
+    /// Removes the saved password.
+    #[serde(default)]
+    clear_password: bool,
+}
+
+/// Creates or changes a shared credential; returns its id.
+#[tauri::command]
+pub async fn credential_save(
+    state: State<'_, AppState>,
+    request: CredentialSave,
+) -> Result<String, IpcError> {
+    let password = request.password.map(zeroize::Zeroizing::new);
+    if password.is_some() && !state.secrets_available {
+        return Err(app_core::AppError::Invalid {
+            field: "password",
+            reason: "no secure password store is available on this system".into(),
+        }
+        .into());
+    }
+    let store = &state.connector.sessions;
+    let id = match request.id {
+        Some(id) => {
+            let id = app_core::CredentialId::parse(&id)?;
+            store.update_credential(&id, &request.name, &request.username)?;
+            id
+        }
+        None => store.create_credential(&request.name, &request.username)?.0,
+    };
+    if let Some(p) = password.filter(|p| !p.is_empty()) {
+        state
+            .connector
+            .set_credential_password(&id, Some(p))
+            .await?;
+    } else if request.clear_password {
+        state.connector.set_credential_password(&id, None).await?;
+    }
+    Ok(id.as_str().to_owned())
+}
+
+/// Deletes a shared credential and its password; its sessions keep their
+/// own user name.
+#[tauri::command]
+pub async fn credential_delete(state: State<'_, AppState>, id: String) -> Result<(), IpcError> {
+    let id = app_core::CredentialId::parse(&id)?;
+    Ok(state.connector.delete_credential(&id).await?)
+}

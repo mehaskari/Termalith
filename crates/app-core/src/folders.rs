@@ -269,6 +269,7 @@ mod tests {
                 legacy_ssh: false,
                 telnet_login: false,
                 implicit_tls: false,
+                credential_id: None,
             })
             .unwrap()
             .id

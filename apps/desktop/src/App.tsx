@@ -1079,6 +1079,7 @@ export function App() {
 
       {sessionDialog && (
         <SessionDialog
+          canSave={canSave}
           mode={sessionDialog.mode}
           initial={
             sessionDialog.mode === "edit"

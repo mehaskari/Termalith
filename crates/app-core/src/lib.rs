@@ -5,6 +5,7 @@
 mod auth_prompts;
 mod connect;
 mod crash;
+mod credentials;
 mod desktops;
 mod diagnostics;
 mod error;
@@ -41,6 +42,7 @@ pub mod xserver;
 pub use auth_prompts::{AuthPrompt, AuthPromptBroker, AuthPromptField};
 pub use connect::{ConnectRequest, Connected, Connector, LegacyChoice, LoginAs, PasswordInput};
 pub use crash::{CrashKind, CrashReport, CrashReports, MAX_REPORTS, panic_report};
+pub use credentials::{Credential, CredentialId};
 pub use desktops::{DesktopHub, DesktopInfo, DesktopLaunch, DesktopState};
 pub use diagnostics::{DiagnosticsInput, diagnostics_report, redact};
 pub use error::AppError;

@@ -246,6 +246,8 @@ export interface SessionFormState {
   s3Region: string;
   s3PathStyle: boolean;
   s3Https: boolean;
+  /** Shared credential id (ADR-048), or "" for the session's own login. */
+  credentialId: string;
 }
 
 /** Switches protocol, moving the port along if it was the old default. */
@@ -274,6 +276,7 @@ export function withSessionDefaults(
     legacySsh: false,
     telnetLogin: false,
     implicitTls: false,
+    credentialId: null,
     ...input,
   };
 }
@@ -307,6 +310,7 @@ export function emptyForm(): SessionFormState {
     s3Region: "",
     s3PathStyle: false,
     s3Https: true,
+    credentialId: "",
   };
 }
 
@@ -339,6 +343,7 @@ export function formFromSession(s: SessionInput): SessionFormState {
     s3Region: s.s3?.region ?? "",
     s3PathStyle: s.s3?.pathStyle ?? false,
     s3Https: s.s3?.https ?? true,
+    credentialId: s.credentialId ?? "",
   };
 }
 
@@ -412,9 +417,12 @@ export function parseForm(
   };
   const appearance = terminal && (look.fontFamily || look.fontSize || look.terminalScheme) ? look : null;
   // A saved SSH session may leave it empty: Termalith asks when connecting.
+  // A shared credential brings its own user name.
+  const credentialId = (requireName && f.credentialId) || null;
   if (!username && !desktop && !requireName) return { ok: false, field: "username", message: "Username is required" };
   const s3 = f.protocol === "s3";
-  if (s3 && !username) return { ok: false, field: "username", message: "The access key ID is required" };
+  if (s3 && !username && !credentialId)
+    return { ok: false, field: "username", message: "The access key ID is required" };
   const bucket = f.s3Bucket.trim();
   if (s3 && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket))
     return { ok: false, field: "s3Bucket", message: "3-63 lowercase letters, digits, '.' or '-'" };
@@ -471,8 +479,10 @@ export function parseForm(
       icon: f.icon,
       s3: s3 ? { bucket, region, pathStyle: f.s3PathStyle, https: f.s3Https } : null,
       legacySsh: f.protocol === "ssh" && !mosh && f.legacySsh,
-      telnetLogin: f.protocol === "telnet" && !!username && f.telnetLogin,
+      telnetLogin: f.protocol === "telnet" && (!!username || !!credentialId) && f.telnetLogin,
       implicitTls: f.protocol === "ftps" && f.implicitTls,
+      // Mosh logs in with its own ssh; Telnet uses one only to log in.
+      credentialId: mosh || (f.protocol === "telnet" && !f.telnetLogin) ? null : credentialId,
     },
   };
 }

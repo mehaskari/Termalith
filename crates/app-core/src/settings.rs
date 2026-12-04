@@ -562,6 +562,8 @@ fn to_input(s: &ExportedSession) -> SessionInput {
         legacy_ssh: s.legacy_ssh,
         telnet_login: s.telnet_login,
         implicit_tls: s.implicit_tls,
+        // Credentials are not exported (ADR-048).
+        credential_id: None,
     }
 }
 
@@ -698,6 +700,7 @@ mod tests {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         }
     }
 

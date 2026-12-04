@@ -143,6 +143,7 @@ impl Connector {
                     legacy_ssh: legacy != LegacyChoice::AsSaved,
                     telnet_login: false,
                     implicit_tls: false,
+                    credential_id: None,
                 };
                 input.validate()?;
                 if input.username.is_empty() {
@@ -172,7 +173,7 @@ impl Connector {
         id: &SessionId,
         secret: PasswordInput,
     ) -> Result<(FtpClient, String, Option<String>), AppError> {
-        let rec = self.sessions.get(id)?;
+        let rec = self.sessions.get_for_connect(id)?;
         if !rec.input.protocol.is_ftp() {
             return Err(AppError::invalid("session", "not an FTP session"));
         }
@@ -238,7 +239,7 @@ impl Connector {
         id: &SessionId,
         secret: PasswordInput,
     ) -> Result<(protocol_s3::S3Client, String, Option<String>), AppError> {
-        let rec = self.sessions.get(id)?;
+        let rec = self.sessions.get_for_connect(id)?;
         let Some(opts) = rec.input.s3.clone() else {
             return Err(AppError::invalid("session", "not an S3 session"));
         };
@@ -310,6 +311,9 @@ impl Connector {
             self.store_secret(cred.clone(), secret).await?;
             if new {
                 self.sessions.set_credential(id, Some(&cred))?;
+            } else {
+                // A shared credential: every session using it now has it.
+                self.sessions.mark_credential_password(&cred, true)?;
             }
             Ok(())
         }
@@ -324,7 +328,7 @@ impl Connector {
         login_as: Option<LoginAs>,
         legacy: LegacyChoice,
     ) -> Result<Connected, AppError> {
-        let mut rec = self.sessions.get(id)?;
+        let mut rec = self.sessions.get_for_connect(id)?;
         let saved_legacy = rec.input.legacy_ssh;
         if legacy != LegacyChoice::AsSaved {
             rec.input.legacy_ssh = true;
@@ -488,7 +492,7 @@ impl Connector {
             if depth > MAX_JUMP_DEPTH {
                 return Err(AppError::invalid("jump host", "chain is too long"));
             }
-            let rec = self.sessions.get(id).map_err(|e| match e {
+            let rec = self.sessions.get_for_connect(id).map_err(|e| match e {
                 AppError::NotFound => {
                     AppError::invalid("jump host", "the jump session no longer exists")
                 }
@@ -532,6 +536,43 @@ impl Connector {
             .await
             .map_err(|e| AppError::Db(e.to_string()))??;
         Ok(bytes.map(|b| Zeroizing::new(String::from_utf8_lossy(&b).into_owned())))
+    }
+
+    /// Saves (or with `None` removes) the password of shared credential
+    /// `id` (ADR-048). The user typed it for that purpose in the
+    /// Credentials dialog, so it is saved at once.
+    pub async fn set_credential_password(
+        &self,
+        id: &crate::CredentialId,
+        password: Option<Zeroizing<String>>,
+    ) -> Result<(), AppError> {
+        let cred = self.sessions.credential_ref(id)?;
+        match password {
+            Some(p) => {
+                self.store_secret(cred.clone(), p).await?;
+                self.sessions.mark_credential_password(&cred, true)
+            }
+            None => {
+                self.delete_secret(cred.clone()).await?;
+                self.sessions.mark_credential_password(&cred, false)
+            }
+        }
+    }
+
+    /// Deletes shared credential `id` and its password.
+    pub async fn delete_credential(&self, id: &crate::CredentialId) -> Result<(), AppError> {
+        let cred = self.sessions.delete_credential(id)?;
+        // The rows are gone; a secret left behind is only clutter.
+        let _ = self.delete_secret(cred).await;
+        Ok(())
+    }
+
+    async fn delete_secret(&self, cred: CredentialRef) -> Result<(), AppError> {
+        let secrets = Arc::clone(&self.secrets);
+        tokio::task::spawn_blocking(move || secrets.delete(&cred))
+            .await
+            .map_err(|e| AppError::Db(e.to_string()))??;
+        Ok(())
     }
 
     async fn store_secret(
@@ -630,7 +671,7 @@ impl Connector {
 
     /// Forgets the saved secret of a session.
     pub async fn forget_secret(&self, id: &SessionId) -> Result<(), AppError> {
-        let rec = self.sessions.get(id)?;
+        let rec = self.sessions.get_for_connect(id)?;
         if let Some(cred) = rec.credential {
             let secrets = Arc::clone(&self.secrets);
             tokio::task::spawn_blocking(move || secrets.delete(&cred))

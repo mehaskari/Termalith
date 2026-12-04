@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::AppError;
+use crate::credentials::CredentialId;
 #[cfg(test)]
 use crate::migrations::MIGRATIONS;
 use crate::migrations::migrate;
@@ -187,6 +188,10 @@ pub struct SessionInput {
     /// instead of `AUTH TLS` (ADR-045).
     #[serde(default)]
     pub implicit_tls: bool,
+    /// A shared credential (ADR-048): its user name and password are used
+    /// instead of this session's own.
+    #[serde(default)]
+    pub credential_id: Option<CredentialId>,
 }
 
 /// Where an S3 session's files are: the host and port are the endpoint,
@@ -480,7 +485,10 @@ impl SessionInput {
         match (&self.protocol, &self.s3) {
             (SessionProtocol::S3, Some(o)) => {
                 o.validate()?;
-                validate_text("access key", &self.username, 128)?;
+                // With a shared credential, its user name is the access key.
+                if self.credential_id.is_none() {
+                    validate_text("access key", &self.username, 128)?;
+                }
                 if self.jump_via.is_some() {
                     return Err(AppError::invalid(
                         "jump host",
@@ -506,7 +514,7 @@ impl SessionInput {
                     "only for Telnet sessions",
                 ));
             }
-            if self.username.trim().is_empty() {
+            if self.username.trim().is_empty() && self.credential_id.is_none() {
                 return Err(AppError::invalid("automatic login", "needs a user name"));
             }
         }
@@ -613,7 +621,7 @@ impl SessionStore {
     pub fn list(&self) -> Result<Vec<SessionRecord>, AppError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id
              FROM sessions ORDER BY folder IS NOT NULL, folder COLLATE NOCASE, name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], row_to_record)?;
@@ -624,7 +632,7 @@ impl SessionStore {
     pub fn get(&self, id: &SessionId) -> Result<SessionRecord, AppError> {
         let conn = self.conn();
         conn.query_row(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id
              FROM sessions WHERE id = ?1",
             [id.as_str()],
             row_to_record,
@@ -637,11 +645,12 @@ impl SessionStore {
         input.validate()?;
         let id = SessionId::generate()?;
         self.check_jump(&id, input.jump_via.as_ref())?;
+        self.check_credential(input.credential_id.as_ref())?;
         let (kind, key) = auth_columns(&input.auth);
         let t = now();
         self.conn().execute(
-            "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls, credential_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             params![
                 id.as_str(),
                 input.name.trim(),
@@ -666,10 +675,21 @@ impl SessionStore {
                 S3Options::to_json(&input.s3),
                 input.legacy_ssh,
                 input.telnet_login,
-                input.implicit_tls
+                input.implicit_tls,
+                input.credential_id.as_ref().map(CredentialId::as_str)
             ],
         )?;
         self.get(&id)
+    }
+
+    fn check_credential(&self, id: Option<&CredentialId>) -> Result<(), AppError> {
+        match id {
+            Some(c) if !self.credential_exists(c)? => Err(AppError::invalid(
+                "credential",
+                "the selected credential does not exist",
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// A jump host must exist, must not be the session itself, and the chain
@@ -715,6 +735,7 @@ impl SessionStore {
             return Err(shared_read_only());
         }
         self.check_jump(id, input.jump_via.as_ref())?;
+        self.check_credential(input.credential_id.as_ref())?;
         let auth_changed =
             std::mem::discriminant(&old.input.auth) != std::mem::discriminant(&input.auth);
         let (kind, key) = auth_columns(&input.auth);
@@ -732,7 +753,7 @@ impl SessionStore {
             "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
              key_path = ?7, folder = ?8, credential_ref = ?9, updated_at = ?10, jump_session_id = ?11,
              protocol = ?12, domain = ?13, tags = ?14, forward_agent = ?15,
-             x11_forward = ?16, startup_command = ?17, files_only = ?18, mosh = ?19, appearance = ?20, icon = ?21, s3 = ?22, legacy_ssh = ?23, telnet_login = ?24, implicit_tls = ?25
+             x11_forward = ?16, startup_command = ?17, files_only = ?18, mosh = ?19, appearance = ?20, icon = ?21, s3 = ?22, legacy_ssh = ?23, telnet_login = ?24, implicit_tls = ?25, credential_id = ?26
              WHERE id = ?1",
             params![
                 id.as_str(),
@@ -759,7 +780,8 @@ impl SessionStore {
                 S3Options::to_json(&input.s3),
                 input.legacy_ssh,
                 input.telnet_login,
-                input.implicit_tls
+                input.implicit_tls,
+                input.credential_id.as_ref().map(CredentialId::as_str)
             ],
         )?;
         Ok((self.get(id)?, stale))
@@ -904,6 +926,7 @@ fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SessionRecord
             legacy_ssh: r.get::<_, i64>(24)? != 0,
             telnet_login: r.get::<_, i64>(25)? != 0,
             implicit_tls: r.get::<_, i64>(26)? != 0,
+            credential_id: r.get::<_, Option<String>>(27)?.map(CredentialId),
         },
         updated_at: r.get(9)?,
         shared: r.get(22)?,
@@ -937,6 +960,7 @@ mod tests {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         }
     }
 
@@ -1069,6 +1093,32 @@ mod tests {
     }
 
     #[test]
+    fn v26_database_gets_credentials_and_keeps_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v26.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for m in &MIGRATIONS[..26] {
+                conn.execute_batch(m).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 26).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, name, host, port, username, auth_kind, created_at, updated_at)
+                 VALUES ('ses-0123456789abcdef01234567', 'old', 'h', 22, 'u', 'password', 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let s = SessionStore::open(&path).unwrap();
+        let old = s
+            .get(&SessionId::parse("ses-0123456789abcdef01234567").unwrap())
+            .unwrap();
+        assert_eq!(old.input.credential_id, None);
+        assert!(s.list_credentials().unwrap().is_empty());
+        s.create_credential("Switches", "netops").unwrap();
+    }
+
+    #[test]
     fn jump_host_links_are_validated_and_cleared_on_delete() {
         let s = SessionStore::open_in_memory().unwrap();
         let bastion = s.create(&input()).unwrap();
@@ -1134,6 +1184,7 @@ mod tests {
             legacy_ssh: false,
             telnet_login: false,
             implicit_tls: false,
+            credential_id: None,
         };
         let rec = store.create(&rdp).unwrap();
         assert_eq!(store.get(&rec.id).unwrap().input, rdp);

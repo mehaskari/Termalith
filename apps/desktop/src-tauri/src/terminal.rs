@@ -227,7 +227,7 @@ pub async fn mosh_open(
     let rec = state
         .connector
         .sessions
-        .get(&app_core::SessionId::parse(&session_id)?)?;
+        .get_for_connect(&app_core::SessionId::parse(&session_id)?)?;
     let hub = state.hub.clone();
     let (handles, sink) = logged_sink(on_output, on_exit);
     let id = tauri::async_runtime::spawn_blocking(move || -> Result<u64, IpcError> {
@@ -349,7 +349,7 @@ pub async fn telnet_open(
     let rec = state
         .connector
         .sessions
-        .get(&app_core::SessionId::parse(&session_id)?)?;
+        .get_for_connect(&app_core::SessionId::parse(&session_id)?)?;
     if rec.input.protocol != app_core::SessionProtocol::Telnet {
         return Err(app_core::AppError::Invalid {
             field: "session",

@@ -18,6 +18,9 @@ interface ChannelLike {
 
 const enc = new TextEncoder();
 const sessions = new Map<string, SessionRecord>();
+const mockCredentials = new Map<string, { id: string; name: string; username: string; hasPassword: boolean }>([
+  ["cred-000000000000000000000001", { id: "cred-000000000000000000000001", name: "Switches", username: "netops", hasPassword: true }],
+]);
 /** Permissions changed in the mock file browser. */
 const modes = new Map<string, number>();
 const outputs = new Map<number, { ch: ChannelLike; index: number }>();
@@ -302,6 +305,27 @@ mockIPC(
       }
       case "key_public":
         return `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMock ${a.name}`;
+      case "credentials_list":
+        return [...mockCredentials.values()].map((c) => ({
+          ...c,
+          sessions: [...sessions.values()].filter((s) => s.credentialId === c.id).length,
+        }));
+      case "credential_save": {
+        const r = a.request as { id?: string; name: string; username: string; password?: string; clearPassword?: boolean };
+        const id = r.id ?? `cred-${String(mockCredentials.size + 1).padStart(24, "0")}`;
+        const old = mockCredentials.get(id);
+        mockCredentials.set(id, {
+          id,
+          name: r.name,
+          username: r.username,
+          hasPassword: r.password ? true : r.clearPassword ? false : (old?.hasPassword ?? false),
+        });
+        return id;
+      }
+      case "credential_delete":
+        mockCredentials.delete(a.id as string);
+        for (const s of sessions.values()) if (s.credentialId === a.id) s.credentialId = null;
+        return null;
       case "key_install":
         return { added: !installedKeys.has(a.name as string) && !!installedKeys.add(a.name as string), path: "/home/deploy/.ssh/authorized_keys" };
       case "ftp_files_open":

@@ -4,6 +4,7 @@ import { Channel, type InvokeArgs, invoke as tauriInvoke } from "@tauri-apps/api
 // IPC types generated from the Rust definitions (ts-rs, R-005, ADR-039).
 import type { ActivityEntry } from "../generated/ActivityEntry";
 import type { Appearance } from "../generated/Appearance";
+import type { Credential } from "../generated/Credential";
 import type { AuthMethod } from "../generated/AuthMethod";
 import type { Icon } from "../generated/Icon";
 import type { S3Options } from "../generated/S3Options";
@@ -940,6 +941,21 @@ export function openFtpFiles(request: SshOpenRequest): Promise<SshOpened> {
 export function openS3Files(request: SshOpenRequest): Promise<SshOpened> {
   return invoke("s3_files_open", { request });
 }
+
+// ---------------------------------------------------------------- credentials
+
+export type { Credential };
+/** Shared credentials (name, user name; never the password). */
+export const listCredentials = () => invoke<Credential[]>("credentials_list");
+/** Creates (no id) or changes a credential; a password is saved at once. Resolves to its id. */
+export const saveCredential = (request: {
+  id?: string;
+  name: string;
+  username: string;
+  password?: string;
+  clearPassword?: boolean;
+}) => invoke<string>("credential_save", { request });
+export const deleteCredential = (id: string) => invoke<void>("credential_delete", { id });
 
 export function openSshFiles(request: SshOpenRequest): Promise<SshOpened> {
   return invoke("ssh_files_open", { request });

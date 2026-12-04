@@ -3486,3 +3486,44 @@ kbd {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Shared credentials (ADR-048) */
+.credential-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 420px;
+}
+.credential-list li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.credential-name {
+  font-weight: 600;
+  grid-column: 1;
+}
+.credential-meta {
+  grid-column: 1;
+  grid-row: 2;
+  color: var(--muted);
+  font-size: 12px;
+}
+.credential-list li button {
+  grid-row: 1 / span 2;
+}
+.credential-pick {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.credential-pick select {
+  flex: 1;
+}

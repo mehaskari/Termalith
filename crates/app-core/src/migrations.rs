@@ -253,6 +253,19 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     "ALTER TABLE sessions ADD COLUMN telnet_login INTEGER NOT NULL DEFAULT 0;",
     // v26: implicit FTPS (TLS from the first byte, ADR-045).
     "ALTER TABLE sessions ADD COLUMN implicit_tls INTEGER NOT NULL DEFAULT 0;",
+    // v27: shared credentials (ADR-048). The password is in the secret
+    // store under `credential_ref`, never here.
+    "CREATE TABLE credentials (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        username TEXT NOT NULL,
+        credential_ref TEXT NOT NULL,
+        has_password INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX credentials_name ON credentials (name COLLATE NOCASE);
+    ALTER TABLE sessions ADD COLUMN credential_id TEXT;",
 ];
 
 /// Backups kept next to the database, newest last.

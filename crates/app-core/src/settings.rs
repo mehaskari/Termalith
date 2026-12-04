@@ -403,6 +403,9 @@ struct ExportedSession {
     /// Implicit FTPS (ADR-045).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     implicit_tls: bool,
+    /// Serial sessions' line settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    serial: Option<crate::sessions::SerialOptions>,
 }
 
 /// Serializes every session as versioned JSON. Never includes secrets.
@@ -441,6 +444,7 @@ pub fn export_sessions(store: &SessionStore) -> Result<String, AppError> {
                 legacy_ssh: s.input.legacy_ssh,
                 telnet_login: s.input.telnet_login,
                 implicit_tls: s.input.implicit_tls,
+                serial: s.input.serial.clone(),
             })
             .collect(),
     };
@@ -564,6 +568,7 @@ fn to_input(s: &ExportedSession) -> SessionInput {
         implicit_tls: s.implicit_tls,
         // Credentials are not exported (ADR-048).
         credential_id: None,
+        serial: s.serial.clone(),
     }
 }
 
@@ -701,6 +706,7 @@ mod tests {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         }
     }
 

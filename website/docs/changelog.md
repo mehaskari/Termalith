@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Saved serial sessions.** New session → **Serial** keeps the port,
+  speed, data bits, parity, stop bits and flow control with a name, folder,
+  tags and icon; clicking it opens the console.
+
 - **Right-click menu in terminals:** Copy, Paste, Select all, Find, Copy
   all output, Save output to file and Clear scrollback. With *Right-click
   pastes* on, Shift+right-click opens it.

@@ -62,7 +62,8 @@ pub async fn desktop_open(
         | SessionProtocol::Telnet
         | SessionProtocol::Ftp
         | SessionProtocol::Ftps
-        | SessionProtocol::S3 => {
+        | SessionProtocol::S3
+        | SessionProtocol::Serial => {
             return Err(AppError::Invalid {
                 field: "session",
                 reason: "not a remote desktop session".into(),

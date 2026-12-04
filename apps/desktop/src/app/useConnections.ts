@@ -13,6 +13,7 @@ import {
   openLocalTerminal,
   openS3Files,
   openSsh,
+  openSerial,
   openSshFiles,
   telnetTerminal,
 } from "../terminal/api";
@@ -262,6 +263,12 @@ export function useConnections(deps: {
   /** Opens a saved session; returns the tab key when it opened a terminal tab. */
   const connectSaved = useCallback(
     (s: SessionRecord): number | undefined => {
+      if (s.protocol === "serial" && s.serial) {
+        const config = { path: s.host, ...s.serial };
+        const key = addTab(s.name, "serial", openSerial(config));
+        patchTab(key, { sessionId: s.id, reconnect: () => connectSaved(s) });
+        return key;
+      }
       if (s.protocol === "telnet") {
         const open: Opener = s.telnetLogin
           ? (cols, rows, onOutput, onExit) =>

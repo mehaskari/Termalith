@@ -241,6 +241,7 @@ pub fn parse_ssh_config(text: &str, home: &Path, default_user: &str) -> Vec<Impo
                     telnet_login: false,
                     implicit_tls: false,
                     credential_id: None,
+                    serial: None,
                 },
                 alias,
                 warnings,

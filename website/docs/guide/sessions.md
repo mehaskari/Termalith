@@ -18,10 +18,11 @@ keychain (see [Passwords and your data](passwords-and-data.md)).
 | **Telnet** (old devices, unencrypted) | A terminal tab | For devices without SSH; can go through a jump host. |
 | **FTPS** (files, encrypted) | A file browser tab | Explicit TLS, or implicit TLS on port 990 (*Implicit TLS*); certificate checked once and pinned. |
 | **FTP** (files, unencrypted) | A file browser tab | Prefer SFTP or FTPS. |
+| **Serial** (console cable) | A terminal tab | COM port or `/dev/tty…` device with speed, data bits, parity, stop bits and flow control; see [Serial consoles](serial-telnet-tools.md#serial-consoles). |
 | **S3** (object storage) | A file browser tab | AWS S3 and compatible services (MinIO, Cloudflare R2, Backblaze B2, Wasabi, Ceph); see [Files](files.md#s3-object-storage). |
 
-Serial consoles and local terminals are opened from the rail on the left
-(**Serial**, **Local**) or the Home screen and are not saved as sessions.
+Local terminals, and serial consoles you do not save, are opened from the
+rail on the left (**Local**, **Serial**) or the Home screen.
 
 ## Create, edit, connect
 

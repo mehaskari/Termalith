@@ -64,7 +64,7 @@ describe("parseForm", () => {
     const r = parseForm(base, { requireName: true });
     expect(r).toEqual({
       ok: true,
-      value: { name: "web", host: "example.com", port: 22, username: "me", auth: { kind: "password" }, folder: null, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false, credentialId: null },
+      value: { name: "web", host: "example.com", port: 22, username: "me", auth: { kind: "password" }, folder: null, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false, credentialId: null, serial: null },
     });
   });
 
@@ -114,11 +114,26 @@ describe("parseForm", () => {
     });
   });
 
+  it("parses a serial session and reads it back", () => {
+    const f = { ...withProtocol(emptyForm(), "serial"), name: "console", host: " COM3 ", serialBaud: "115200", serialFlow: "hardware" as const };
+    const r = parseForm(f, { requireName: true });
+    expect(r.ok && r.value).toMatchObject({
+      protocol: "serial",
+      host: "COM3",
+      port: 1,
+      username: "",
+      serial: { baudRate: 115200, dataBits: 8, parity: "none", stopBits: 1, flowControl: "hardware" },
+    });
+    expect(parseForm({ ...f, serialBaud: "10" }, { requireName: true })).toMatchObject({ ok: false, field: "serialBaud" });
+    expect(parseForm({ ...f, host: "" }, { requireName: true })).toMatchObject({ ok: false, field: "host" });
+    if (r.ok) expect(formFromSession(r.value)).toMatchObject({ serialBaud: "115200", serialFlow: "hardware", host: "COM3" });
+  });
+
   it("round-trips through formFromSession", () => {
     const rec = s("web", "prod");
     const r = parseForm(formFromSession(rec), { requireName: true });
     expect(r.ok && r.value).toEqual({
-      name: rec.name, host: rec.host, port: rec.port, username: rec.username, auth: rec.auth, folder: rec.folder, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false, credentialId: null,
+      name: rec.name, host: rec.host, port: rec.port, username: rec.username, auth: rec.auth, folder: rec.folder, jumpVia: null, protocol: "ssh", domain: null, tags: [], forwardAgent: false, x11Forward: false, startupCommand: null, filesOnly: false, mosh: false, appearance: null, icon: null, s3: null, legacySsh: false, telnetLogin: false, implicitTls: false, credentialId: null, serial: null,
     });
   });
 });

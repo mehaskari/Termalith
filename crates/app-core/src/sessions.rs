@@ -90,6 +90,8 @@ pub enum SessionProtocol {
     Ftps,
     /// S3 or S3-compatible object storage, as a file browser (ADR-040).
     S3,
+    /// A serial console: the device is `host`, the line settings `serial`.
+    Serial,
 }
 
 impl SessionProtocol {
@@ -106,6 +108,7 @@ impl SessionProtocol {
             SessionProtocol::Ftp => "ftp",
             SessionProtocol::Ftps => "ftps",
             SessionProtocol::S3 => "s3",
+            SessionProtocol::Serial => "serial",
         }
     }
 
@@ -117,6 +120,7 @@ impl SessionProtocol {
             "telnet" => SessionProtocol::Telnet,
             "ftp" => SessionProtocol::Ftp,
             "ftps" => SessionProtocol::Ftps,
+            "serial" => SessionProtocol::Serial,
             "s3" => SessionProtocol::S3,
             _ => return None,
         })
@@ -192,6 +196,81 @@ pub struct SessionInput {
     /// instead of this session's own.
     #[serde(default)]
     pub credential_id: Option<CredentialId>,
+    /// Serial sessions: baud rate, data bits, parity, stop bits, flow.
+    #[serde(default)]
+    pub serial: Option<SerialOptions>,
+}
+
+/// Line settings of a saved serial session.
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/generated/")
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SerialOptions {
+    pub baud_rate: u32,
+    pub data_bits: u8,
+    pub parity: SerialParity,
+    pub stop_bits: u8,
+    pub flow_control: SerialFlow,
+}
+
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/generated/")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SerialParity {
+    None,
+    Odd,
+    Even,
+}
+
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/generated/")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SerialFlow {
+    None,
+    Software,
+    Hardware,
+}
+
+impl SerialOptions {
+    /// The settings for device `path`, checked like the Serial dialog's.
+    pub fn config(&self, path: &str) -> serial_console::SerialConfig {
+        serial_console::SerialConfig {
+            path: path.trim().to_owned(),
+            baud_rate: self.baud_rate,
+            data_bits: self.data_bits,
+            parity: match self.parity {
+                SerialParity::None => serial_console::Parity::None,
+                SerialParity::Odd => serial_console::Parity::Odd,
+                SerialParity::Even => serial_console::Parity::Even,
+            },
+            stop_bits: self.stop_bits,
+            flow_control: match self.flow_control {
+                SerialFlow::None => serial_console::FlowControl::None,
+                SerialFlow::Software => serial_console::FlowControl::Software,
+                SerialFlow::Hardware => serial_console::FlowControl::Hardware,
+            },
+        }
+    }
+
+    pub(crate) fn to_json(o: &Option<SerialOptions>) -> Option<String> {
+        o.as_ref().and_then(|o| serde_json::to_string(o).ok())
+    }
+
+    pub(crate) fn from_json(json: Option<String>) -> Option<SerialOptions> {
+        json.and_then(|j| serde_json::from_str(&j).ok())
+    }
 }
 
 /// Where an S3 session's files are: the host and port are the endpoint,
@@ -504,6 +583,29 @@ impl SessionInput {
             }
             _ => {}
         }
+        match (&self.protocol, &self.serial) {
+            (SessionProtocol::Serial, Some(o)) => {
+                o.config(&self.host)
+                    .validate()
+                    .map_err(|e| AppError::invalid("serial settings", e.to_string()))?;
+                if self.jump_via.is_some() || self.credential_id.is_some() {
+                    return Err(AppError::invalid(
+                        "serial session",
+                        "opens a local port: no jump host or credential",
+                    ));
+                }
+            }
+            (SessionProtocol::Serial, None) => {
+                return Err(AppError::invalid("serial settings", "missing"));
+            }
+            (_, Some(_)) => {
+                return Err(AppError::invalid(
+                    "serial settings",
+                    "only for serial sessions",
+                ));
+            }
+            _ => {}
+        }
         if self.implicit_tls && self.protocol != SessionProtocol::Ftps {
             return Err(AppError::invalid("implicit TLS", "only for FTPS sessions"));
         }
@@ -621,7 +723,7 @@ impl SessionStore {
     pub fn list(&self) -> Result<Vec<SessionRecord>, AppError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial
              FROM sessions ORDER BY folder IS NOT NULL, folder COLLATE NOCASE, name COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], row_to_record)?;
@@ -632,7 +734,7 @@ impl SessionStore {
     pub fn get(&self, id: &SessionId) -> Result<SessionRecord, AppError> {
         let conn = self.conn();
         conn.query_row(
-            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id
+            "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial
              FROM sessions WHERE id = ?1",
             [id.as_str()],
             row_to_record,
@@ -649,8 +751,8 @@ impl SessionStore {
         let (kind, key) = auth_columns(&input.auth);
         let t = now();
         self.conn().execute(
-            "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls, credential_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+            "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
             params![
                 id.as_str(),
                 input.name.trim(),
@@ -676,7 +778,8 @@ impl SessionStore {
                 input.legacy_ssh,
                 input.telnet_login,
                 input.implicit_tls,
-                input.credential_id.as_ref().map(CredentialId::as_str)
+                input.credential_id.as_ref().map(CredentialId::as_str),
+                SerialOptions::to_json(&input.serial)
             ],
         )?;
         self.get(&id)
@@ -753,7 +856,7 @@ impl SessionStore {
             "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
              key_path = ?7, folder = ?8, credential_ref = ?9, updated_at = ?10, jump_session_id = ?11,
              protocol = ?12, domain = ?13, tags = ?14, forward_agent = ?15,
-             x11_forward = ?16, startup_command = ?17, files_only = ?18, mosh = ?19, appearance = ?20, icon = ?21, s3 = ?22, legacy_ssh = ?23, telnet_login = ?24, implicit_tls = ?25, credential_id = ?26
+             x11_forward = ?16, startup_command = ?17, files_only = ?18, mosh = ?19, appearance = ?20, icon = ?21, s3 = ?22, legacy_ssh = ?23, telnet_login = ?24, implicit_tls = ?25, credential_id = ?26, serial = ?27
              WHERE id = ?1",
             params![
                 id.as_str(),
@@ -781,7 +884,8 @@ impl SessionStore {
                 input.legacy_ssh,
                 input.telnet_login,
                 input.implicit_tls,
-                input.credential_id.as_ref().map(CredentialId::as_str)
+                input.credential_id.as_ref().map(CredentialId::as_str),
+                SerialOptions::to_json(&input.serial)
             ],
         )?;
         Ok((self.get(id)?, stale))
@@ -927,6 +1031,7 @@ fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SessionRecord
             telnet_login: r.get::<_, i64>(25)? != 0,
             implicit_tls: r.get::<_, i64>(26)? != 0,
             credential_id: r.get::<_, Option<String>>(27)?.map(CredentialId),
+            serial: SerialOptions::from_json(r.get(28)?),
         },
         updated_at: r.get(9)?,
         shared: r.get(22)?,
@@ -961,6 +1066,7 @@ mod tests {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         }
     }
 
@@ -1093,6 +1199,72 @@ mod tests {
     }
 
     #[test]
+    fn serial_sessions_are_saved_validated_and_exported() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut s = input();
+        s.name = "console".into();
+        s.host = "/dev/ttyUSB0".into();
+        s.port = 1;
+        s.username = String::new();
+        s.protocol = SessionProtocol::Serial;
+        assert!(s.validate().is_err(), "needs line settings");
+        s.serial = Some(SerialOptions {
+            baud_rate: 115_200,
+            data_bits: 8,
+            parity: SerialParity::None,
+            stop_bits: 1,
+            flow_control: SerialFlow::Hardware,
+        });
+        let rec = store.create(&s).unwrap();
+        let back = store.get(&rec.id).unwrap().input;
+        assert_eq!(back.protocol, SessionProtocol::Serial);
+        assert_eq!(back.serial, s.serial);
+        let cfg = back.serial.as_ref().unwrap().config(&back.host);
+        assert_eq!(cfg.summary(), "115200 8N1");
+        assert_eq!(cfg.flow_control, serial_console::FlowControl::Hardware);
+
+        let mut bad = s.clone();
+        bad.serial.as_mut().unwrap().baud_rate = 10;
+        assert!(bad.validate().is_err());
+        let mut ssh = input();
+        ssh.serial = s.serial.clone();
+        assert!(
+            ssh.validate().is_err(),
+            "serial settings only on serial sessions"
+        );
+
+        let json = crate::export_sessions(&store).unwrap();
+        let other = SessionStore::open_in_memory().unwrap();
+        crate::import_sessions(&other, &json).unwrap();
+        assert_eq!(other.list().unwrap()[0].input.serial, s.serial);
+    }
+
+    #[test]
+    fn v27_database_allows_serial_sessions_and_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v27.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for m in &MIGRATIONS[..27] {
+                conn.execute_batch(m).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 27).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, name, host, port, username, auth_kind, created_at, updated_at, legacy_ssh)
+                 VALUES ('ses-0123456789abcdef01234567', 'old', 'h', 22, 'u', 'password', 1, 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let s = SessionStore::open(&path).unwrap();
+        let old = s
+            .get(&SessionId::parse("ses-0123456789abcdef01234567").unwrap())
+            .unwrap();
+        assert!(old.input.legacy_ssh, "columns kept");
+        assert_eq!(old.input.serial, None);
+    }
+
+    #[test]
     fn v26_database_gets_credentials_and_keeps_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v26.db");
@@ -1185,6 +1357,7 @@ mod tests {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         };
         let rec = store.create(&rdp).unwrap();
         assert_eq!(store.get(&rec.id).unwrap().input, rdp);

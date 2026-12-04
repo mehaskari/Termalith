@@ -31,7 +31,7 @@ fn session_kind(code: &str) -> Result<(SessionProtocol, bool), &'static str> {
         "5" => Ok((SessionProtocol::Vnc, false)),
         "6" => Ok((SessionProtocol::Ftp, false)),
         "7" => Ok((SessionProtocol::Ssh, true)),
-        "8" => Err("serial sessions are opened with Serial in Termalith"),
+        "8" => Err("serial sessions are not imported; create one with New session → Serial"),
         "2" => Err("Rsh sessions are not supported"),
         "3" => Err("XDMCP sessions are not supported"),
         "9" | "10" => Err("local file and shell sessions are not imported"),
@@ -95,6 +95,8 @@ pub fn parse_mobaxterm(text: &str) -> (Vec<ImportCandidate>, Vec<String>) {
             SessionProtocol::Telnet => 23,
             SessionProtocol::Ftp | SessionProtocol::Ftps => 21,
             SessionProtocol::S3 => 443,
+            // Not produced by `session_kind`: serial sessions are not imported.
+            SessionProtocol::Serial => 1,
         };
         let port = fields
             .get(2)
@@ -129,6 +131,7 @@ pub fn parse_mobaxterm(text: &str) -> (Vec<ImportCandidate>, Vec<String>) {
             telnet_login: false,
             implicit_tls: false,
             credential_id: None,
+            serial: None,
         };
         if let Err(e) = input.validate() {
             notes.push(format!("{label}: {e}"));

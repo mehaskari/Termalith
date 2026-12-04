@@ -62,7 +62,7 @@ export function groupSessions(sessions: SessionRecord[]): SessionGroup[] {
   return groups;
 }
 
-export const DEFAULT_PORT: Record<SessionProtocol, number> = { ssh: 22, rdp: 3389, vnc: 5900, telnet: 23, ftp: 21, ftps: 21, s3: 443 };
+export const DEFAULT_PORT: Record<SessionProtocol, number> = { ssh: 22, rdp: 3389, vnc: 5900, telnet: 23, ftp: 21, ftps: 21, s3: 443, serial: 1 };
 
 export function isFtp(s: Pick<SessionInput, "protocol">): boolean {
   return s.protocol === "ftp" || s.protocol === "ftps";
@@ -76,7 +76,7 @@ export function isFileStore(s: Pick<SessionInput, "protocol">): boolean {
 /** Opens a terminal (SSH shell, Telnet or Mosh), so it can take broadcast input. */
 export function opensTerminal(s: Pick<SessionInput, "protocol" | "filesOnly">): boolean {
   const protocol = s.protocol ?? "ssh";
-  return (protocol === "ssh" && !s.filesOnly) || protocol === "telnet";
+  return (protocol === "ssh" && !s.filesOnly) || protocol === "telnet" || protocol === "serial";
 }
 
 export function isDesktop(s: Pick<SessionInput, "protocol">): boolean {
@@ -248,6 +248,12 @@ export interface SessionFormState {
   s3Https: boolean;
   /** Shared credential id (ADR-048), or "" for the session's own login. */
   credentialId: string;
+  /** Serial sessions: the device is `host`. */
+  serialBaud: string;
+  serialDataBits: number;
+  serialParity: "none" | "odd" | "even";
+  serialStopBits: number;
+  serialFlow: "none" | "software" | "hardware";
 }
 
 /** Switches protocol, moving the port along if it was the old default. */
@@ -277,6 +283,7 @@ export function withSessionDefaults(
     telnetLogin: false,
     implicitTls: false,
     credentialId: null,
+    serial: null,
     ...input,
   };
 }
@@ -311,6 +318,11 @@ export function emptyForm(): SessionFormState {
     s3PathStyle: false,
     s3Https: true,
     credentialId: "",
+    serialBaud: "9600",
+    serialDataBits: 8,
+    serialParity: "none",
+    serialStopBits: 1,
+    serialFlow: "none",
   };
 }
 
@@ -344,6 +356,11 @@ export function formFromSession(s: SessionInput): SessionFormState {
     s3PathStyle: s.s3?.pathStyle ?? false,
     s3Https: s.s3?.https ?? true,
     credentialId: s.credentialId ?? "",
+    serialBaud: String(s.serial?.baudRate ?? 9600),
+    serialDataBits: s.serial?.dataBits ?? 8,
+    serialParity: s.serial?.parity ?? "none",
+    serialStopBits: s.serial?.stopBits ?? 1,
+    serialFlow: s.serial?.flowControl ?? "none",
   };
 }
 
@@ -383,6 +400,50 @@ export function splitTarget(raw: string): { user?: string; host: string; port?: 
   return { user, host: rest };
 }
 
+/** A serial session from the form: the device path is kept in `host`. */
+function parseSerialForm(
+  f: SessionFormState,
+  requireName: boolean,
+): { ok: true; value: SessionInput } | { ok: false; field: string; message: string } {
+  const device = f.host.trim();
+  if (!device) return { ok: false, field: "host", message: "Choose or type a serial port" };
+  if (/\s/.test(device) || device.startsWith("-"))
+    return { ok: false, field: "host", message: "Not a valid device name" };
+  const baud = Number(f.serialBaud);
+  if (!Number.isInteger(baud) || baud < 50 || baud > 4_000_000)
+    return { ok: false, field: "serialBaud", message: "Baud rate must be 50-4000000" };
+  const name = f.name.trim() || (requireName ? "" : device);
+  if (!name) return { ok: false, field: "name", message: "Name is required" };
+  const tags = parseTags(f.tags);
+  if (tags.length > 20) return { ok: false, field: "tags", message: "At most 20 tags" };
+  const lookSize = f.lookFontSize.trim() ? Number(f.lookFontSize) : null;
+  if (lookSize !== null && !(Number.isInteger(lookSize) && lookSize >= 8 && lookSize <= 32))
+    return { ok: false, field: "lookFontSize", message: "Font size must be 8-32" };
+  const look = { fontFamily: f.lookFont.trim() || null, fontSize: lookSize, terminalScheme: f.lookScheme || null };
+  return {
+    ok: true,
+    value: withSessionDefaults({
+      name,
+      host: device,
+      port: 1,
+      username: "",
+      auth: { kind: "password" },
+      folder: f.folder.trim() || null,
+      protocol: "serial",
+      tags,
+      appearance: look.fontFamily || look.fontSize || look.terminalScheme ? look : null,
+      icon: f.icon,
+      serial: {
+        baudRate: baud,
+        dataBits: f.serialDataBits,
+        parity: f.serialParity,
+        stopBits: f.serialStopBits,
+        flowControl: f.serialFlow,
+      },
+    }),
+  };
+}
+
 /**
  * Converts the form to a SessionInput, or returns a field error. The backend
  * re-validates; this only gives faster feedback.
@@ -391,6 +452,7 @@ export function parseForm(
   f: SessionFormState,
   { requireName }: { requireName: boolean },
 ): { ok: true; value: SessionInput } | { ok: false; field: string; message: string } {
+  if (f.protocol === "serial") return parseSerialForm(f, requireName);
   // "user@host:port" in the host field fills the other two.
   const typed = splitTarget(f.host);
   const host = typed.host;
@@ -483,6 +545,7 @@ export function parseForm(
       implicitTls: f.protocol === "ftps" && f.implicitTls,
       // Mosh logs in with its own ssh; Telnet uses one only to log in.
       credentialId: mosh || (f.protocol === "telnet" && !f.telnetLogin) ? null : credentialId,
+      serial: null,
     },
   };
 }

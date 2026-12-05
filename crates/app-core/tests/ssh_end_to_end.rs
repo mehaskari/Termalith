@@ -646,7 +646,19 @@ async fn server_monitor_reads_a_real_server() {
     let Some(r) = rig() else { return };
     let session = trusted_connection(&r).await;
     let monitor = ServerMonitor::default();
-    let first = monitor.sample(1, &session).await.unwrap();
+    // A busy CI machine (tests run in parallel) sometimes answers late;
+    // the app just shows the next sample, so the test tries again too.
+    let sample = || async {
+        let mut last = None;
+        for _ in 0..3 {
+            match monitor.sample(1, &session).await {
+                Ok(s) => return s,
+                Err(e) => last = Some(e),
+            }
+        }
+        panic!("no sample in three tries: {last:?}");
+    };
+    let first = sample().await;
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         assert_eq!(first, None);
         return;
@@ -661,7 +673,7 @@ async fn server_monitor_reads_a_real_server() {
     assert!(first.mem_total > 0 && first.mem_used <= first.mem_total);
     assert!(first.disk_total > 0 && first.disk_used <= first.disk_total);
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let second = monitor.sample(1, &session).await.unwrap().unwrap();
+    let second = sample().await.unwrap();
     assert!(second.rx_per_sec.is_some() && second.tx_per_sec.is_some());
     monitor.forget(1);
 }

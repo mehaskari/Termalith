@@ -87,6 +87,9 @@ impl NetworkClient for NoNetwork {
     }
 }
 
+// `enable_audio_playback` is deprecated but still a required field of the
+// struct; `audio_playback_mode` is the one that counts.
+#[allow(deprecated)]
 fn config(username: &str, password: &str, size: DesktopSize) -> ironrdp_connector::Config {
     ironrdp_connector::Config {
         desktop_size: size,
@@ -131,6 +134,8 @@ fn config(username: &str, password: &str, size: DesktopSize) -> ironrdp_connecto
         request_data: None,
         autologon: false,
         enable_audio_playback: false,
+        audio_playback_mode: Some(ironrdp_connector::AudioPlaybackMode::Disabled),
+        rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
         enable_audio_capture: false,
         performance_flags: PerformanceFlags::default(),
         license_cache: None,

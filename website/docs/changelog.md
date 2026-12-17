@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Security updates.** RSA keys are now handled by the stable `rsa` 0.10,
+  which fixes the "Marvin" timing weakness in private-key operations. The
+  SSH library (russh 0.66) also rejects a server whose host key or signature
+  is not of the negotiated type. The P-521 and JSON libraries are updated
+  for published advisories; P-521 SSH keys used in Termalith do not need to
+  be replaced.
+
 ## 0.8.0 (2026-12-05)
 
 - **Sort sessions by hand.** Drag a session above or below another one to

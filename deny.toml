@@ -9,13 +9,6 @@ all-features = true
 # Exceptions must be listed here with a reason and an expiry plan.
 yanked = "deny"
 ignore = [
-    # Marvin Attack: non-constant-time RSA private-key operations in the
-    # `rsa` crate (no patched release exists). Pulled in by russh's `rsa`
-    # feature. Only reached when the user authenticates with an RSA private
-    # key loaded by Termalith; RSA host-key verification uses public-key
-    # operations only. Owner decision pending (ADR-017); revisit when
-    # RustCrypto/RSA ships constant-time padding/blinding.
-    { id = "RUSTSEC-2023-0071", reason = "RSA user-key signing only; see ADR-017" },
     # Unmaintained (not a vulnerability): build-time proc macro used by the
     # gtk-rs 0.18 stack under Tauri on Linux. No safe upgrade available.
     { id = "RUSTSEC-2024-0370", reason = "build-time only, via gtk-rs/Tauri" },

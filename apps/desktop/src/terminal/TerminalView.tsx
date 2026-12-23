@@ -48,6 +48,8 @@ interface Props {
   open: Opener;
   /** Visible tab: refit and focus when it becomes active. */
   active: boolean;
+  /** Takes the keyboard when it opens in the visible tab (default). */
+  focusOnOpen?: boolean;
   onReady?: (id: TerminalId) => void;
   onFailed?: (error: unknown) => void;
   /** The session ended; `payload.exit` is null when no exit status came
@@ -122,6 +124,7 @@ function gpuUser(term: Terminal): GpuUser {
 export function TerminalView({
   open,
   active,
+  focusOnOpen = true,
   onReady,
   onFailed,
   onExited,
@@ -482,8 +485,10 @@ export function TerminalView({
     return () => host.removeEventListener("contextmenu", onContext);
   }, [settings.rightClickPaste]);
 
+  const mayFocus = useRef(focusOnOpen);
   useEffect(() => {
     if (!active) {
+      mayFocus.current = true;
       setLinkHint(null);
       // Gives its place in the GPU pool up before the next tab asks for one.
       refitRef.current();
@@ -492,7 +497,7 @@ export function TerminalView({
     const frame = requestAnimationFrame(() => {
       refitRef.current();
       // Someone moving through the tab bar with the keyboard keeps focus there.
-      if (!document.activeElement?.closest('[role="tablist"]')) termRef.current?.focus();
+      if (mayFocus.current && !document.activeElement?.closest('[role="tablist"]')) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [active]);

@@ -24,6 +24,7 @@ Every connection opens in a tab. Right-click a tab (or press
 **duplicate** (local and SSH), **save its output** or close other tabs.
 **Reconnect** closes the connection and opens it again, also when it still
 looks connected but hangs (SSH, Telnet, Mosh, serial and file browser tabs).
+The open side panel and split panes [come back](ssh.md#reconnect).
 <kbd>Cmd</kbd>+<kbd>K</kbd> (macOS) or
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> (Windows, Linux) opens the
 **command palette**, which searches tabs, sessions and actions. All

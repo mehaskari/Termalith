@@ -70,11 +70,20 @@ interface Props {
   onMoved?: () => void;
 }
 
-/** The terminal's scrollback and screen as plain text, trailing blank lines dropped. */
+/**
+ * The terminal's scrollback and screen as plain text, trailing blank lines
+ * dropped. A long line that only wrapped at the terminal's width stays one.
+ */
 export function bufferLines(term: Pick<Terminal, "buffer">): string[] {
   const buf = term.buffer.active;
   const lines: string[] = [];
-  for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  for (let i = 0; i < buf.length; i++) {
+    const line = buf.getLine(i);
+    // Spaces at the end of a row belong to the line when it goes on below.
+    const text = line?.translateToString(!buf.getLine(i + 1)?.isWrapped) ?? "";
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
   while (lines.length && lines[lines.length - 1] === "") lines.pop();
   return lines;
 }

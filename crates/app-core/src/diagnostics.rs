@@ -272,12 +272,22 @@ fn redact_word(word: &str) -> String {
 }
 
 fn redact_core(core: &str) -> String {
-    // key=value / key: value pairs with a secret-looking key.
+    // key=value and "key":"value" pairs with a secret-looking key.
     if let Some((key, value)) = core.split_once('=') {
         if is_secret_key(key) && !value.is_empty() {
             return format!("{key}=[removed]");
         }
         return format!("{}={}", redact_core(key), redact_core(value));
+    }
+    if let Some((key, value)) = core.split_once(':') {
+        let name = key.trim_end_matches(['"', '\'']);
+        // Not code paths such as `keys::load`.
+        let is_name = name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
+        if is_name && is_secret_key(name) && !value.is_empty() && !value.starts_with(':') {
+            return format!("{key}:[removed]");
+        }
     }
     // user@host, e-mail addresses.
     if let Some((user, host)) = core.split_once('@')
@@ -414,6 +424,19 @@ mod tests {
     use super::*;
     use crate::sessions::{AuthMethod, SessionId, SessionInput, SessionProtocol};
     use crate::{CrashKind, Settings};
+
+    #[test]
+    fn removes_json_secrets_but_not_code_paths() {
+        let secret = format!("s{}", std::process::id());
+        let r = redact(
+            &format!(
+                "{{\"password\":\"{secret}\",\"port\":22}} token:{secret} keys::load at auth.rs:12"
+            ),
+            None,
+        );
+        assert!(!r.contains(&secret), "{r}");
+        assert!(r.contains("keys::load at auth.rs:12"), "{r}");
+    }
 
     #[test]
     fn removes_secrets_and_personal_details() {

@@ -4,7 +4,8 @@
 //
 // Usage: node scripts/e2e.mjs <app binary> [msedgedriver]
 // Linux: needs `tauri-driver` in PATH; run it under xvfb-run.
-// Windows: needs the Edge driver of the installed WebView2 version.
+// Windows: needs the Edge driver of the installed WebView2 version, and
+// WebView2 listening on port 9222 (see .github/workflows/e2e.yml).
 // With TERMALITH_TEST_SSH_HOST/_PORT/_USER/_PASSWORD it also saves an SSH
 // session, logs in, and reconnects with the saved password.
 // Screenshots go to $E2E_OUT (default: e2e-out).
@@ -31,7 +32,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DRIVER = "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const ENTER = "\uE007";
+const DEBUGGER = "127.0.0.1:9222";
 let session = "";
+/** Windows: the app, which the driver only attaches to. */
+let running;
 
 async function wd(method, path, body, seconds = 60) {
   const r = await fetch(`${DRIVER}${path}`, {
@@ -152,8 +156,12 @@ function ink(png) {
 
 async function start() {
   await until("the driver", () => wd("GET", "/status", undefined, 5));
+  if (windows) {
+    running = spawn(app, [], { stdio: "ignore" });
+    await until("the webview's debugging port", async () => (await fetch(`http://${DEBUGGER}/json/version`, { signal: AbortSignal.timeout(5000) })).ok, 90);
+  }
   const alwaysMatch = windows
-    ? { browserName: "webview2", "ms:edgeOptions": { binary: app, webviewOptions: {} } }
+    ? { browserName: "webview2", "ms:edgeOptions": { debuggerAddress: DEBUGGER } }
     : { "tauri:options": { application: app } };
   const caps = await wd("POST", "/session", { capabilities: { alwaysMatch } }, 150);
   session = caps.sessionId;
@@ -162,7 +170,19 @@ async function start() {
 async function stop() {
   await wd("DELETE", `/session/${session}`);
   session = "";
+  await quit();
   await sleep(1500);
+}
+
+/** Closes the window as a user would; ends the app if that is not enough. */
+async function quit() {
+  if (!running) return;
+  const { pid } = running;
+  const ended = () => running.exitCode !== null || running.signalCode !== null;
+  spawnSync("taskkill", ["/pid", String(pid)]);
+  for (let i = 0; i < 20 && !ended(); i++) await sleep(250);
+  if (!ended()) spawnSync("taskkill", ["/f", "/t", "/pid", String(pid)]);
+  running = undefined;
 }
 
 const steps = [];
@@ -261,11 +281,11 @@ try {
       await click(`//dialog${button("Save")}`);
       await gone("//dialog");
       await click(row);
-      await click(button("Trust and connect"));
       const box = '//dialog//input[@type="password"]';
       await type(box, password);
       await js(`const c = document.querySelector('#password-form input[type="checkbox"]'); if (!c.checked) c.click();`);
       await click(`//dialog${button("Connect")}`);
+      await click(button("Trust and connect"));
       await gone("//dialog");
       await whoami("first");
       await screenshot("5-ssh");
@@ -299,6 +319,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (session) await stop().catch(() => {});
+  await quit();
   finished = true;
   driver.kill();
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

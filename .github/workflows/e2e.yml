@@ -109,6 +109,16 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\edgedriver"
           & "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" --version
 
+      # The runner's user is an elevated administrator: WebView2 then ignores
+      # the driver's environment variables, but not this machine-wide policy.
+      - name: Let the driver reach the app's WebView2 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name 'termalith-desktop.exe' -Value '--remote-debugging-port=9222' -Force | Out-Null
+
       - name: End-to-end test (Windows)
         if: runner.os == 'Windows'
         shell: bash

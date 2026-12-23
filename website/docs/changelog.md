@@ -7,6 +7,32 @@
   algorithms from a shared file stay off until you allow them, once per file.
   This also applies to files you already use: Termalith asks at the next
   start.
+- **Fixed: S3 transfers longer than a minute failed.** Large files, and
+  uploads on slow lines, were cut off after 60 seconds. Only a silent server
+  ends a transfer now, and it is tried again from where it stopped. Uploads
+  above 78 GB work too.
+- **Fixed: embedded RDP could freeze the whole app** while the remote desktop
+  was being resized. The changed part of the screen is also sent more
+  precisely, and embedded VNC redraws the full screen much faster.
+- **Fixed: trying a cancelled download again could replace another file**
+  that had taken its name meanwhile.
+- **Fixed: FTP.** A broken connection keeps the downloaded part, servers with
+  an IPv6 address work, files whose owner or group has a space in its name
+  are listed, and copying a folder stops with a message instead of leaving
+  out files it cannot read.
+- **Fixed: network tools.** The LAN scan no longer misses computers on macOS,
+  ping and traceroute show all their output on Windows in any language and
+  open no console window, and a bandwidth test ends when the network is lost.
+- **Fixed:** with broadcast on, automatic replies, mouse clicks and scrolling
+  in one terminal are no longer typed into the others, and macros no longer
+  record them.
+- **Improved:** a reconnected tab keeps its name and opens its side panel and
+  split panes again.
+- **Improved:** after importing `~/.ssh/config`, Termalith lists the settings
+  it did not take over.
+- **Fixed:** the server monitor keeps going after a slow answer, the mouse
+  works in older terminal programs such as `mc`, and VNC keys no longer stick
+  when Shift is released first.
 
 ## 0.8.2 (2026-12-23)
 

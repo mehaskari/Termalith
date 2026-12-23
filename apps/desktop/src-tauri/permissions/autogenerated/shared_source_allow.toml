@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shared-source-allow"
+description = "Enables the shared_source_allow command without any pre-configured scope."
+commands.allow = ["shared_source_allow"]
+
+[[permission]]
+identifier = "deny-shared-source-allow"
+description = "Denies the shared_source_allow command without any pre-configured scope."
+commands.deny = ["shared_source_allow"]

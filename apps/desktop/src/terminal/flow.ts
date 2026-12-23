@@ -63,16 +63,43 @@ export class AckBatcher<Id> {
   }
 }
 
-/** Runs async tasks strictly one after another, so keystrokes reach the PTY
- * in the order they were typed. Failures are reported and do not stall the
- * queue. */
-export class SerialQueue {
-  private tail: Promise<void> = Promise.resolve();
+/**
+ * Sends typed input in order, one write at a time. What is typed while a
+ * write is under way goes out together in the next one, so a slow
+ * connection never builds up a queue of single key presses. A failed write
+ * is reported and does not stop later input.
+ */
+export class InputQueue {
+  private pending = "";
+  private running: Promise<void> | null = null;
 
-  constructor(private readonly onError: (e: unknown) => void) {}
+  constructor(
+    private readonly send: (data: string) => Promise<void>,
+    private readonly onError: (e: unknown) => void,
+  ) {}
 
-  push(task: () => Promise<void>): Promise<void> {
-    this.tail = this.tail.then(task).catch(this.onError);
-    return this.tail;
+  /** Resolves once everything typed so far was sent (or reported). */
+  push(data: string): Promise<void> {
+    if (!data) return this.running ?? Promise.resolve();
+    this.pending += data;
+    this.running ??= this.drain();
+    return this.running;
+  }
+
+  private async drain(): Promise<void> {
+    while (this.pending) {
+      const batch = this.pending;
+      this.pending = "";
+      for (const chunk of chunkInput(batch)) {
+        try {
+          await this.send(chunk);
+        } catch (e) {
+          this.onError(e);
+        }
+      }
+    }
+    // Cleared in the same step that found nothing left, so input arriving
+    // right after starts a new run instead of waiting for the next key.
+    this.running = null;
   }
 }

@@ -84,7 +84,7 @@ import { SnippetsPanel } from "./ui/SnippetsPanel";
 import { NetworkTools } from "./ui/NetworkTools";
 import { BroadcastDialog } from "./ui/BroadcastDialog";
 import { type BroadcastState, pickableTargets, resolveTargets } from "./ui/broadcast";
-import { SerialQueue, chunkInput } from "./terminal/flow";
+import { InputQueue } from "./terminal/flow";
 import { SettingsDialog } from "./ui/SettingsDialog";
 import { UnlockDialog } from "./ui/MasterPassword";
 import { SerialDialog } from "./ui/SerialDialog";
@@ -227,7 +227,7 @@ export function App() {
   const [broadcastPicker, setBroadcastPicker] = useState<number | null>(null);
   /** Tabs just opened from a folder to broadcast to (ticked in the dialog, may still be connecting). */
   const [broadcastGroup, setBroadcastGroup] = useState<number[] | null>(null);
-  const broadcastQueues = useRef(new Map<number, SerialQueue>());
+  const broadcastQueues = useRef(new Map<number, { terminalId: number; queue: InputQueue }>());
   const [transferMode, setTransferMode] = useState<"export" | "import" | null>(null);
   /** Export only this folder (from its menu). */
   const [exportFolder, setExportFolder] = useState<string | undefined>(undefined);
@@ -587,11 +587,11 @@ export function App() {
     if (!broadcast || broadcast.source !== sourceKey) return;
     for (const { key, terminalId } of resolveTargets(broadcast, tabs).live) {
       let q = broadcastQueues.current.get(key);
-      if (!q) {
-        q = new SerialQueue(() => {});
+      if (q?.terminalId !== terminalId) {
+        q = { terminalId, queue: new InputQueue((typed) => writeTerminal(terminalId, typed), () => {}) };
         broadcastQueues.current.set(key, q);
       }
-      for (const chunk of chunkInput(data)) q.push(() => writeTerminal(terminalId, chunk));
+      void q.queue.push(data);
     }
   };
 

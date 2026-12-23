@@ -332,6 +332,18 @@ pub struct ExecOutput {
     pub truncated: bool,
 }
 
+fn client_config(legacy_algorithms: bool, keepalive: Option<Duration>) -> client::Config {
+    client::Config {
+        preferred: algorithms::preferred(legacy_algorithms),
+        keepalive_interval: keepalive,
+        // Every key press is a small packet. Without this, Nagle's algorithm
+        // holds a key back until the server acknowledged the previous one,
+        // and typing on slow devices (switches, delayed ACKs) lags.
+        nodelay: true,
+        ..Default::default()
+    }
+}
+
 impl SshSession {
     pub async fn connect(
         target: &Target,
@@ -375,11 +387,7 @@ impl SshSession {
         opts: &ConnectOptions,
         via: Option<Arc<SshSession>>,
     ) -> Result<Self, SshError> {
-        let config = Arc::new(client::Config {
-            preferred: algorithms::preferred(opts.legacy_algorithms),
-            keepalive_interval: opts.keepalive,
-            ..Default::default()
-        });
+        let config = Arc::new(client_config(opts.legacy_algorithms, opts.keepalive));
         let refusal = Arc::new(Mutex::new(None));
         let remote_forwards: RemoteForwards = Arc::default();
         let x11_state = opts
@@ -922,4 +930,16 @@ fn kbd_follows(auth: &Auth, result: &client::AuthResult) -> bool {
         && (*partial_success
             || (matches!(auth, Auth::Password(_))
                 && !remaining_methods.contains(&russh::MethodKind::Password)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_presses_are_sent_at_once() {
+        let config = client_config(false, Some(Duration::from_secs(30)));
+        assert!(config.nodelay, "Nagle's algorithm makes typing lag");
+        assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
+    }
 }

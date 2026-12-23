@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AckBatcher, MAX_INPUT_UNITS, SerialQueue, chunkInput } from "./flow";
+import { AckBatcher, InputQueue, MAX_INPUT_UNITS, chunkInput } from "./flow";
 
 describe("chunkInput", () => {
   it("returns small input as one chunk", () => {
@@ -72,35 +72,73 @@ describe("AckBatcher", () => {
   });
 });
 
-describe("SerialQueue", () => {
-  it("runs tasks in order even when earlier ones are slower", async () => {
-    const order: number[] = [];
-    const q = new SerialQueue(() => {});
-    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    q.push(async () => {
-      await delay(20);
-      order.push(1);
-    });
-    q.push(async () => {
-      order.push(2);
-    });
-    await q.push(async () => {
-      order.push(3);
-    });
-    expect(order).toEqual([1, 2, 3]);
+describe("InputQueue", () => {
+  /** Writes that finish only when told to. */
+  function slowWriter() {
+    const sent: string[] = [];
+    const finish: Array<() => void> = [];
+    const errors: unknown[] = [];
+    const queue = new InputQueue(
+      (data) => {
+        sent.push(data);
+        return new Promise((resolve) => finish.push(resolve));
+      },
+      (e) => errors.push(e),
+    );
+    return { queue, sent, finish, errors };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it("sends the first key at once and merges what is typed meanwhile", async () => {
+    const { queue, sent, finish } = slowWriter();
+    let done: Promise<void> = Promise.resolve();
+    for (const key of "show ver\r") done = queue.push(key);
+    expect(sent).toEqual(["s"]);
+    finish.shift()?.();
+    await tick();
+    expect(sent).toEqual(["s", "how ver\r"]);
+    finish.shift()?.();
+    await done;
+    void queue.push("x");
+    expect(sent).toEqual(["s", "how ver\r", "x"]);
   });
 
-  it("continues after a failing task", async () => {
+  it("never leaves a key behind when it arrives as the last write ends", async () => {
+    for (let gap = 0; gap < 8; gap++) {
+      const sent: string[] = [];
+      const queue = new InputQueue(async (data) => void sent.push(data), () => {});
+      void queue.push("");
+      void queue.push("a");
+      for (let i = 0; i < gap; i++) await Promise.resolve();
+      void queue.push("b");
+      await tick();
+      expect(sent.join("")).toBe("ab");
+    }
+  });
+
+  it("splits a large paste and keeps later keys behind it", async () => {
+    const sent: string[] = [];
+    const queue = new InputQueue(async (data) => void sent.push(data), () => {});
+    const paste = "a".repeat(MAX_INPUT_UNITS + 5);
+    void queue.push(paste);
+    await queue.push("b");
+    expect(sent.map((s) => s.length)).toEqual([MAX_INPUT_UNITS, 5, 1]);
+    expect(sent.join("")).toBe(`${paste}b`);
+  });
+
+  it("continues after a failed write", async () => {
     const errors: unknown[] = [];
-    const ran: string[] = [];
-    const q = new SerialQueue((e) => errors.push(e));
-    q.push(async () => {
-      throw new Error("boom");
-    });
-    await q.push(async () => {
-      ran.push("after");
-    });
+    const sent: string[] = [];
+    const queue = new InputQueue(
+      async (data) => {
+        if (data === "1") throw new Error("boom");
+        sent.push(data);
+      },
+      (e) => errors.push(e),
+    );
+    void queue.push("1");
+    await queue.push("2");
     expect(errors).toHaveLength(1);
-    expect(ran).toEqual(["after"]);
+    expect(sent).toEqual(["2"]);
   });
 });

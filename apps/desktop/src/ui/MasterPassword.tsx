@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   type MasterStatus,
   isIpcError,
@@ -64,7 +65,7 @@ export function UnlockDialog({ onClose, onReset }: { onClose: () => void; onRese
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    // Inside Settings, unlocking must not submit the settings form as well.
+    // React passes it on to the settings form, which must not save and close.
     e.stopPropagation();
     setBusy(true);
     setError(null);
@@ -101,7 +102,7 @@ export function UnlockDialog({ onClose, onReset }: { onClose: () => void; onRese
         </p>
         <label className="span-2">
           Master password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-autofocus="" />
         </label>
         {error && (
           <p className="form-error span-2" role="alert">
@@ -293,15 +294,19 @@ export function MasterPasswordSettings({
           )}
         </div>
       )}
-      {unlocking && (
-        <UnlockDialog
-          onReset={onReset}
-          onClose={() => {
-            setUnlocking(false);
-            void refresh();
-          }}
-        />
-      )}
+      {/* Outside the settings form: browsers do not pass on the submit event of
+          a form inside a form, so unlocking would reload the whole window. */}
+      {unlocking &&
+        createPortal(
+          <UnlockDialog
+            onReset={onReset}
+            onClose={() => {
+              setUnlocking(false);
+              void refresh();
+            }}
+          />,
+          document.body,
+        )}
     </fieldset>
   );
 }

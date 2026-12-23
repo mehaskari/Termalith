@@ -11,6 +11,8 @@ interface Props {
   className?: string;
 }
 
+const CONTROLS = ["input", "select", "textarea", "button"].map((t) => `${t}:not(:disabled)`).join();
+
 /**
  * Modal built on <dialog>: focus trapping and Esc handling come from the
  * browser. Focus starts on the control marked `data-autofocus` (React's
@@ -27,7 +29,10 @@ export function Dialog({ title, onCancel, children, actions, tone = "default", c
     if (d && !d.open) {
       opener.current ??= document.activeElement;
       d.showModal();
-      d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+      const marked = d.querySelector<HTMLElement>("[data-autofocus]");
+      // In a low window the browser picks the scrolling body instead of a control.
+      const onBody = document.activeElement?.classList.contains("dialog-body");
+      (marked ?? (onBody ? d.querySelector<HTMLElement>(CONTROLS) : null))?.focus();
     }
     return () => {
       // Only when closing left the focus nowhere: a new dialog or a terminal

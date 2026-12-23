@@ -7,14 +7,23 @@ description: Serial consoles, Telnet and the built-in network tools of Termalith
 ## Serial consoles
 
 **Serial** in the rail on the left opens a console on a COM port (Windows)
-or `/dev/tty…` device (macOS, Linux). Choose the port, speed, data bits,
-parity, stop bits and flow control; 9600 8N1 is the usual setting for
-network equipment. On Linux your user usually has to be in the `dialout`
-group (`sudo usermod -aG dialout $USER`, then log in again).
+or a `/dev/…` device (macOS, Linux). Choose the port, **Baud rate**, data
+bits, parity, stop bits and flow control; 9600 8N1 without flow control, the
+default, is the usual setting for network equipment. **⟳** looks for ports
+again after you plug in an adapter. On macOS pick the `/dev/cu.…` name of the
+adapter (listed first). On Linux your user usually has to be in the
+`dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
 
 To keep a console in the session list, create a session of type
 **Serial**: the same settings, saved with a name, folder, tags and icon.
-Clicking it opens the console at once.
+Clicking it opens the console at once. A saved session also accepts a speed
+that is not in the list.
+
+If the adapter was unplugged or the console hangs, right-click the tab and
+choose **Reconnect**. Logs, macros, snippets, broadcast and **Move to new
+window** work as in other terminals; a serial tab cannot be split. Nothing
+appears, or only garbled text? See
+[Troubleshooting](troubleshooting.md#serial-consoles).
 
 ## Telnet
 

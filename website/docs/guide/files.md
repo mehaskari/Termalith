@@ -8,11 +8,12 @@ description: Files in Termalith — the SFTP panel and file browser, FTP and FTP
 
 - **Files** on an SSH tab's toolbar opens the server's files next to the
   terminal, over the same connection.
-- **⇅** on an SSH session row opens a **file-browser tab** without a shell.
-  **Open terminal** adds a shell on the same connection later.
+- **Browse files (SFTP)** in an SSH session's menu, or the button on its row,
+  opens a **file-browser tab** without a shell. **Open terminal** adds a
+  shell on the same connection later.
 - A session with **Files only (SFTP, no terminal)** always opens the file
   browser.
-- **FTPS** and **FTP** sessions open the same file browser.
+- **FTPS**, **FTP** and **S3** sessions open the same file browser.
 
 ![A file-browser tab](../assets/screenshots/file-browser.png)
 
@@ -29,8 +30,14 @@ description: Files in Termalith — the SFTP panel and file browser, FTP and FTP
   (the folder's total size is not known in advance). If a folder of that
   name is already in Downloads, the new one gets a number; **↻** after a
   failure keeps the files already downloaded.
-- Up to three transfers run at once (Settings → *File transfers at once*). Connection errors are retried
-  automatically; a failed transfer has **Retry**.
+- Three transfers run at once and the others wait; *Settings → Connections →
+  File transfers at once* changes this (1–10). Connection errors are retried
+  automatically (twice); a failed or cancelled transfer has **Retry** (↻).
+- **Permissions of uploads (SFTP):** a file that replaces one on the server
+  keeps the server file's permissions (a `600` configuration stays `600`),
+  and a new file gets the local file's read, write and run bits on macOS and
+  Linux (a script stays runnable). Files from Windows get the server's
+  default.
 - **Pause and resume downloads:** **⏸** pauses a running download and
   **▶** continues it where it stopped, over SFTP, FTP and FTPS (also for
   folders). Automatic retries and **Retry** after a dropped connection
@@ -103,24 +110,21 @@ in a file browser tab.
   uploaded (large files in 8 MiB parts), downloaded (and resumed), edited,
   renamed and deleted; folders cannot be renamed, and only empty folders
   can be deleted.
-- S3 connects directly; the proxy setting does not apply yet.
-
-Over SFTP an upload keeps permissions sensibly: a file that replaces one
-on the server keeps the server file's permissions (a `600` configuration
-stays `600`), and a new file gets the local file's read, write and run bits
-on macOS and Linux (a script stays runnable). Files from Windows get the
-server's default.
+- S3 cannot use a jump host or the proxy. While a proxy is set in Settings,
+  tick **Connect directly, without the proxy in Settings** in the session.
 
 ## FTP and FTPS
 
 - **FTPS** uses explicit TLS on the FTP port (`AUTH TLS`, port 21). Tick
   **Implicit TLS** in the session for older servers that are encrypted from
   the first byte, usually on port 990. Either way you check the server's
-  certificate once, as for RDP; the connection fails if the certificate
-  changes unnoticed or the server offers no TLS, and data connections are
-  encrypted too.
+  certificate once, as for RDP. If it changes later, Termalith shows both
+  fingerprints and asks again; your password is sent only after you
+  accepted the certificate. A server without TLS is refused, and data
+  connections are encrypted too.
 - **FTP** is not encrypted: passwords and files can be read on the network.
   Prefer SFTP or FTPS.
 - Leave the user name empty for anonymous login.
 - Both connect directly: no jump host, and they refuse to connect while a
-  proxy is set in Settings.
+  proxy is set in Settings, unless **Connect directly, without the proxy in
+  Settings** is ticked in the session.

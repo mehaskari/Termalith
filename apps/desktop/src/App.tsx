@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { TerminalView } from "./terminal/TerminalView";
 import {
@@ -96,6 +96,8 @@ import {
   linkState,
   moveBlocker,
   needsCloseConfirm,
+  patched,
+  sameLinks,
   sessionLinks,
   useTabs,
 } from "./app/tabs";
@@ -103,10 +105,11 @@ import { asksBeforeOpening } from "./app/bulkOpen";
 import { readRecent, rememberRecent } from "./app/recent";
 import { AppRail } from "./ui/AppRail";
 import { FileDiff, FilePen, House, Wrench } from "lucide-react";
-import { HomeView } from "./ui/HomeView";
-import { LinkLight } from "./ui/icons";
+import { type HomeHandlers, HomeView } from "./ui/HomeView";
+import { LinkLight, type LinkState } from "./ui/icons";
 import { useMasterPassword } from "./app/useMasterPassword";
 import { useIdleLock } from "./app/useIdleLock";
+import { useHandlers } from "./app/useHandlers";
 import { useTheme } from "./app/useTheme";
 import { useConnectionPrompts } from "./app/useConnectionPrompts";
 import { useShortcuts } from "./app/useShortcuts";
@@ -120,7 +123,7 @@ import { UserNameDialog } from "./ui/UserNameDialog";
 import { BulkEditDialog, applyBulk } from "./ui/BulkEditDialog";
 import { UpdateToast, dismissedVersion } from "./ui/UpdateToast";
 import { SessionIconGlyph } from "./ui/sessionIcons";
-import { Sidebar } from "./ui/Sidebar";
+import { Sidebar, type SidebarHandlers } from "./ui/Sidebar";
 import { type TypedConnection, parseTypedConnection } from "./ui/commandLine";
 import { allFolderPaths, applyTypedConnection, copyName, emptyForm, normalizeFolder, parseForm, targetLabel } from "./ui/sessionList";
 
@@ -609,13 +612,15 @@ export function App() {
     if (recording && !tabs.some((t) => t.key === recording.key)) setRecording(null);
   }, [recording, tabs]);
 
-  /** A session's own font and colors over the settings; the same object while nothing changes. */
-  const lookCache = useRef(new Map<string, Settings>());
+  const sessionById = useMemo(() => new Map(sessions.map((x) => [x.id, x])), [sessions]);
+  /** Looks already merged into these settings, by content: the terminal keeps the same object. */
+  const looks = useMemo(() => new Map<string, Settings>(), [settings]);
+  /** A session's own font and colors over the settings. */
   const settingsFor = (sessionId: string | undefined): Settings => {
-    const look = sessionId ? sessions.find((x) => x.id === sessionId)?.appearance : null;
+    const look = sessionId ? sessionById.get(sessionId)?.appearance : null;
     if (!look) return settings;
-    const key = JSON.stringify([look, settings]);
-    let merged = lookCache.current.get(key);
+    const key = JSON.stringify(look);
+    let merged = looks.get(key);
     if (!merged) {
       merged = {
         ...settings,
@@ -623,8 +628,7 @@ export function App() {
         fontSize: look.fontSize ?? settings.fontSize,
         terminalScheme: look.terminalScheme ?? settings.terminalScheme,
       };
-      if (lookCache.current.size > 50) lookCache.current.clear();
-      lookCache.current.set(key, merged);
+      looks.set(key, merged);
     }
     return merged;
   };
@@ -708,21 +712,59 @@ export function App() {
     connectTyped(t);
     return null;
   };
-  const links = sessionLinks(tabs);
-  const home = (
-    <HomeView
-      sessions={sessions}
-      recent={recent}
-      links={links}
-      onConnect={openSaved}
-      onConnectTyped={connectTypedText}
-      onNewSession={() => setSessionDialog({ mode: "create" })}
-      onLocalTerminal={() => openLocal()}
-      onSerial={() => setSerialOpen(true)}
-      onTools={openTools}
-      onImport={() => setTransferMode("import")}
-    />
-  );
+  // The same map while no light changes, so the lists do not render again.
+  const linksRef = useRef(new Map<string, LinkState>());
+  const newLinks = sessionLinks(tabs);
+  if (!sameLinks(linksRef.current, newLinks)) linksRef.current = newLinks;
+  const links = linksRef.current;
+  /** The session list's handlers: fixed functions, so it renders only when its data changes. */
+  const sidebarHandlers = useHandlers<SidebarHandlers>({
+    onSetFolderIcon: (path, icon) => void setFolderIcon(path, icon).then(refresh, failed),
+    onConnect: openSaved,
+    onOpenAll: (list) => openAll(list),
+    onOpenAndBroadcast: (list) => openAll(list, true),
+    onOpenFiles: openFilesTab,
+    onConnectAs: (s) => {
+      rememberRecent(s.id);
+      setRecent(readRecent());
+      void connectAs(s);
+    },
+    onEdit: (s) => setSessionDialog({ mode: "edit", session: s }),
+    onDelete: setConfirmDelete,
+    onForgetSecret: (s) => forgetSessionSecret(s.id).then(refresh, (e) => setNotice(String(e?.message ?? e))),
+    onNew: (folder) => setSessionDialog({ mode: "create", folder }),
+    onCreateFolder: (path) => createFolder(path).then(refresh),
+    onRenameFolder: (from, to) =>
+      renameFolder(from, to).then(refresh, (e) => {
+        failed(e);
+        throw e;
+      }),
+    onDeleteFolder: (path) => deleteFolder(path).then(refresh, failed),
+    onMoveSession: (s, folder) => moveSession(s.id, folder).then(refresh, failed),
+    onImport: () => setImporting(true),
+    onToggleFavorite: (s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e))),
+    onReorder: (folder, ids) => void reorderSessions(folder, ids).then(refresh, failed),
+    onExportFolder: (path) => {
+      setExportFolder(path);
+      setTransferMode("export");
+    },
+    onBulkEdit: (list) => list.length > 0 && setBulkEdit(list),
+    onBulkDelete: (list) => list.length > 0 && setBulkDelete(list),
+    onDuplicate: (s) => {
+      const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, shared: _s, position: _p, ...input } = s;
+      createSession({ ...input, name: copyName(s.name, sessions.map((x) => x.name)) }).then(refresh, (e) => setNotice(String(e?.message ?? e)));
+    },
+  });
+  const homeHandlers = useHandlers<HomeHandlers>({
+    onConnect: openSaved,
+    onConnectTyped: connectTypedText,
+    onNewSession: () => setSessionDialog({ mode: "create" }),
+    onLocalTerminal: () => openLocal(),
+    onSerial: () => setSerialOpen(true),
+    onTools: openTools,
+    onImport: () => setTransferMode("import"),
+  });
+  const home = <HomeView sessions={sessions} recent={recent} links={links} {...homeHandlers} />;
 
   return (
     <div className="app">
@@ -742,50 +784,7 @@ export function App() {
         onSettings={() => setSettingsOpen(true)}
         onAbout={() => setAboutOpen(true)}
       />
-      <Sidebar
-        sessions={sessions}
-        folders={folders}
-        folderIcons={folderIcons}
-        onSetFolderIcon={(path, icon) => void setFolderIcon(path, icon).then(refresh, failed)}
-        onConnect={openSaved}
-        links={links}
-        onOpenAll={(list) => openAll(list)}
-        onOpenAndBroadcast={(list) => openAll(list, true)}
-        onOpenFiles={openFilesTab}
-        onConnectAs={(s) => {
-          rememberRecent(s.id);
-          setRecent(readRecent());
-          void connectAs(s);
-        }}
-        onEdit={(s) => setSessionDialog({ mode: "edit", session: s })}
-        onDelete={setConfirmDelete}
-        onForgetSecret={(s) =>
-          forgetSessionSecret(s.id).then(refresh, (e) => setNotice(String(e?.message ?? e)))
-        }
-        onNew={(folder) => setSessionDialog({ mode: "create", folder })}
-        onCreateFolder={(path) => createFolder(path).then(refresh)}
-        onRenameFolder={(from, to) =>
-          renameFolder(from, to).then(refresh, (e) => {
-            failed(e);
-            throw e;
-          })
-        }
-        onDeleteFolder={(path) => deleteFolder(path).then(refresh, failed)}
-        onMoveSession={(s, folder) => moveSession(s.id, folder).then(refresh, failed)}
-        onImport={() => setImporting(true)}
-        onToggleFavorite={(s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e)))}
-        onReorder={(folder, ids) => void reorderSessions(folder, ids).then(refresh, failed)}
-        onExportFolder={(path) => {
-          setExportFolder(path);
-          setTransferMode("export");
-        }}
-        onBulkEdit={(list) => list.length > 0 && setBulkEdit(list)}
-        onBulkDelete={(list) => list.length > 0 && setBulkDelete(list)}
-        onDuplicate={(s) => {
-          const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, shared: _s, position: _p, ...input } = s;
-          createSession({ ...input, name: copyName(s.name, sessions.map((x) => x.name)) }).then(refresh, (e) => setNotice(String(e?.message ?? e)));
-        }}
-      />
+      <Sidebar sessions={sessions} folders={folders} folderIcons={folderIcons} links={links} {...sidebarHandlers} />
       <main className="workspace">
         <div
           className="tabbar"
@@ -842,7 +841,7 @@ export function App() {
                 >
                   {(() => {
                     const state = linkState(t);
-                    const session = t.sessionId ? sessions.find((x) => x.id === t.sessionId) : undefined;
+                    const session = t.sessionId ? sessionById.get(t.sessionId) : undefined;
                     return (
                       <>
                         {state ? <LinkLight state={state} /> : <TabGlyph kind={t.kind} />}
@@ -989,13 +988,13 @@ export function App() {
                 <RdpViewer
                   sessionId={t.sessionId}
                   name={t.title}
-                  keyboard={sessions.find((x) => x.id === t.sessionId)?.protocol === "vnc" ? "keysym" : "scancode"}
+                  keyboard={sessionById.get(t.sessionId)?.protocol === "vnc" ? "keysym" : "scancode"}
                   askPassword={(retry) =>
                     askPassword({
                       target: t.title,
                       kind: "password",
                       canSave,
-                      retry: retry ?? (sessions.find((x) => x.id === t.sessionId)?.hasSavedSecret ? "savedRejected" : null),
+                      retry: retry ?? (t.sessionId && sessionById.get(t.sessionId)?.hasSavedSecret ? "savedRejected" : null),
                     })
                   }
                   onPasswordSaved={(error) => {
@@ -1011,7 +1010,7 @@ export function App() {
                   onClose={() => closeTab(t.key)}
                   onReopen={() => {
                     // Replacing `desktop` closes the previous client (see the effect above).
-                    const s = sessions.find((x) => x.id === t.sessionId);
+                    const s = t.sessionId ? sessionById.get(t.sessionId) : undefined;
                     if (s) void runDesktop(t.key, s);
                     else patchTab(t.key, { desktopError: "The saved session no longer exists." });
                   }}
@@ -1084,14 +1083,13 @@ export function App() {
                       onActivity={() => patchTab(t.key, { activity: true })}
                       onMoved={() => closeTab(t.key)}
                       onFolder={(host, path) =>
-                        setTabs((all) =>
-                          all.map((x) =>
-                            // Another host: a nested ssh, whose paths mean nothing here.
-                            x.key === t.key && (!x.shellFolder || x.shellFolder.host === host)
-                              ? { ...x, shellFolder: { host, path } }
-                              : x,
-                          ),
-                        )
+                        setTabs((all) => {
+                          // Reported with every prompt, mostly unchanged.
+                          const was = all.find((x) => x.key === t.key)?.shellFolder;
+                          // Another host: a nested ssh, whose paths mean nothing here.
+                          if (was && (was.host !== host || was.path === path)) return all;
+                          return patched(all, t.key, { shellFolder: { host, path } });
+                        })
                       }
                     />
                   </div>

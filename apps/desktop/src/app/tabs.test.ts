@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OPEN_WITHOUT_ASKING, asksBeforeOpening } from "./bulkOpen";
-import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, patched, placeNew } from "./tabs";
+import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, patched, placeNew, sameLinks, sessionLinks } from "./tabs";
 
 const tab = (key: number, patch: Partial<Tab> = {}): Tab => ({
   key,
@@ -69,6 +69,16 @@ describe("tab updates", () => {
     expect(keys(placeNew([tab(1), tab(3), tab(4)], before, 1))).toEqual([1, 4, 3]);
     const same = [tab(1), tab(3)];
     expect(placeNew(same, before, 1)).toBe(same);
+  });
+});
+
+describe("link lights of the session list", () => {
+  it("count as the same while no light changes", () => {
+    const tabs = [tab(1, { sessionId: "a" }), tab(2, { sessionId: "b", ended: true })];
+    const links = sessionLinks(tabs);
+    expect(sameLinks(links, sessionLinks(patched(tabs, 1, { title: "new", activity: true })))).toBe(true);
+    expect(sameLinks(links, sessionLinks(patched(tabs, 1, { ended: true })))).toBe(false);
+    expect(sameLinks(links, sessionLinks(tabs.slice(1)))).toBe(false);
   });
 });
 

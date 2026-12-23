@@ -105,6 +105,11 @@ export function sessionLinks(tabs: Tab[]): Map<string, LinkState> {
   return out;
 }
 
+/** Whether two maps of link lights show the same. */
+export function sameLinks(a: Map<string, LinkState>, b: Map<string, LinkState>): boolean {
+  return a.size === b.size && [...a].every(([id, state]) => b.get(id) === state);
+}
+
 /** Panes in a tab split as a grid, the first terminal included. */
 const GRID_PANES = 4;
 

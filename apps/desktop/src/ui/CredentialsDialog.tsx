@@ -59,6 +59,7 @@ export function CredentialsDialog({
 
   async function remove(c: Credential) {
     setBusy(true);
+    setError(null);
     try {
       await deleteCredential(c.id);
       setConfirmDelete(null);
@@ -70,15 +71,22 @@ export function CredentialsDialog({
     }
   }
 
+  /** Back to the list; an error of the view being left does not follow. */
+  const leave = (close: () => void) => {
+    setError(null);
+    close();
+  };
+
   if (confirmDelete) {
     return (
       <Dialog
+        key="delete"
         title="Delete credential?"
         tone="warning"
-        onCancel={() => setConfirmDelete(null)}
+        onCancel={() => leave(() => setConfirmDelete(null))}
         actions={
           <>
-            <button type="button" onClick={() => setConfirmDelete(null)}>
+            <button type="button" onClick={() => leave(() => setConfirmDelete(null))}>
               Cancel
             </button>
             <button type="button" className="danger" disabled={busy} onClick={() => void remove(confirmDelete)}>
@@ -88,10 +96,16 @@ export function CredentialsDialog({
         }
       >
         <p>
-          <strong>{confirmDelete.name}</strong> and its saved password are deleted.
+          <strong>{confirmDelete.name}</strong>
+          {confirmDelete.hasPassword ? " and its saved password are deleted." : " is deleted."}
           {confirmDelete.sessions > 0 &&
             ` ${confirmDelete.sessions} session${confirmDelete.sessions === 1 ? "" : "s"} using it go back to their own user name and ask for a password.`}
         </p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
       </Dialog>
     );
   }
@@ -99,11 +113,12 @@ export function CredentialsDialog({
   if (editing) {
     return (
       <Dialog
+        key="edit"
         title={editing.id ? "Edit credential" : "New credential"}
-        onCancel={() => setEditing(null)}
+        onCancel={() => leave(() => setEditing(null))}
         actions={
           <>
-            <button type="button" onClick={() => setEditing(null)}>
+            <button type="button" onClick={() => leave(() => setEditing(null))}>
               Cancel
             </button>
             <button type="submit" form="credential-form" className="primary" disabled={busy || !nameOk || !userOk}>
@@ -116,7 +131,6 @@ export function CredentialsDialog({
           <label>
             Name
             <input
-              autoFocus
               value={editing.name}
               placeholder="e.g. Switches"
               onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -133,6 +147,11 @@ export function CredentialsDialog({
               onChange={(e) => setEditing({ ...editing, username: e.target.value })}
             />
           </label>
+          {editing.username.trim() && !userOk && (
+            <p className="form-error" role="alert">
+              No spaces, and not starting with - or /.
+            </p>
+          )}
           <label>
             {editing.id ? "New password (empty keeps the saved one)" : "Password (optional)"}
             <input
@@ -170,6 +189,7 @@ export function CredentialsDialog({
 
   return (
     <Dialog
+      key="list"
       title="Credentials"
       onCancel={onClose}
       actions={
@@ -192,18 +212,21 @@ export function CredentialsDialog({
         <ul className="credential-list">
           {list.map((c) => (
             <li key={c.id}>
-              <span className="credential-name">{c.name}</span>
-              <span className="credential-meta">
+              <span className="credential-name" title={c.name}>
+                {c.name}
+              </span>
+              <span className="credential-meta" title={c.username}>
                 {c.username} · {c.hasPassword ? "password saved" : "no password"} · {c.sessions} session
                 {c.sessions === 1 ? "" : "s"}
               </span>
               <button
                 type="button"
+                aria-label={`Edit ${c.name}`}
                 onClick={() => setEditing({ id: c.id, name: c.name, username: c.username, password: "", clearPassword: false })}
               >
                 Edit
               </button>
-              <button type="button" className="danger" onClick={() => setConfirmDelete(c)}>
+              <button type="button" className="danger" aria-label={`Delete ${c.name}`} onClick={() => setConfirmDelete(c)}>
                 Delete
               </button>
             </li>

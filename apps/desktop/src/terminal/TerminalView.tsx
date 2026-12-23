@@ -26,6 +26,7 @@ import {
   writeTerminal,
 } from "./api";
 import { AckBatcher, InputQueue } from "./flow";
+import { type WebLink, followLink, webLink } from "./links";
 import { connectFailureLines, describeError, describeExit } from "./messages";
 import { pasteWarnings, revealHidden } from "./pasteCheck";
 import { Dialog } from "../ui/Dialog";
@@ -98,6 +99,8 @@ export function TerminalView({
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
+  /** The link under the pointer; `top` keeps the hint off a link at the bottom. */
+  const [linkHint, setLinkHint] = useState<(WebLink & { top: boolean }) | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const highlighterRef = useRef<OutputHighlighter | null>(null);
@@ -131,6 +134,16 @@ export function TerminalView({
     if (!host) return;
 
     const s = initial.current.settings;
+    // Links open only with Cmd/Ctrl+click, and pointing at one shows where it
+    // leads (output is untrusted; the backend accepts http(s) only).
+    const activate = (event: MouseEvent, uri: string) =>
+      followLink(event, uri, (href) => void openWebLink(href).catch(() => {}));
+    const hover = (event: MouseEvent, uri: string) => {
+      const link = webLink(uri);
+      const box = host.getBoundingClientRect();
+      setLinkHint(link && { ...link, top: event.clientY > box.bottom - 60 });
+    };
+    const leave = () => setLinkHint(null);
     const term = new Terminal({
       cursorBlink: s.cursorBlink,
       cursorStyle: s.cursorStyle,
@@ -141,18 +154,15 @@ export function TerminalView({
       theme: terminalTheme(initial.current.settings.terminalScheme, initial.current.theme),
       // Needed by the search addon's match decorations.
       allowProposedApi: true,
+      // OSC 8 links: their text can say anything, so xterm's own handler
+      // (a plain click asks, then opens) is not used.
+      linkHandler: { activate, hover, leave },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     const search = new SearchAddon();
     term.loadAddon(search);
-    // Links in terminal output open only with Cmd/Ctrl+click (output is untrusted;
-    // the backend accepts http(s) only).
-    term.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        if (event.metaKey || event.ctrlKey) void openWebLink(uri).catch(() => {});
-      }),
-    );
+    term.loadAddon(new WebLinksAddon(activate, { hover, leave }));
     searchRef.current = search;
     term.parser.registerOscHandler(7, (data) => {
       const folder = parseOsc7(data);
@@ -430,7 +440,10 @@ export function TerminalView({
   }, [settings.rightClickPaste]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setLinkHint(null);
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       fitRef.current?.fit();
       // Someone moving through the tab bar with the keyboard keeps focus there.
@@ -442,6 +455,13 @@ export function TerminalView({
   return (
     <div className="terminal-wrap">
       <div ref={hostRef} className="terminal-host" />
+      {linkHint && (
+        <div className={`link-hint ${linkHint.top ? "top" : ""}`} aria-hidden="true">
+          <strong>{linkHint.host}</strong>
+          <span className="link-hint-url">{linkHint.href}</span>
+          <span className="link-hint-keys">{isMacPlatform() ? "⌘" : "Ctrl"}+click to open</span>
+        </div>
+      )}
       {menu && (
         <div
           ref={menuRef}

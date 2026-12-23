@@ -3577,3 +3577,42 @@ kbd {
 .session-item.drop-after {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
+
+/* Where the terminal link under the pointer leads (OSC 8 text can hide it) */
+.link-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: flex;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  pointer-events: none;
+}
+.link-hint.top {
+  top: 8px;
+  bottom: auto;
+}
+.link-hint strong,
+.link-hint-keys {
+  flex: none;
+}
+.link-hint strong {
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.link-hint-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-hint-keys {
+  color: var(--muted);
+}

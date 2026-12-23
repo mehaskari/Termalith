@@ -358,6 +358,11 @@ impl client::Handler for ClientHandler {
         let info = HostKeyInfo::new(&self.host, self.port, key);
         match self.known_hosts.status(&self.host, self.port, key) {
             Err(e) => self.refuse(e),
+            Ok(HostKeyStatus::Revoked) => self.refuse(SshError::HostKeyRevoked {
+                host: info.host,
+                port: info.port,
+                fingerprint: info.fingerprint,
+            }),
             Ok(HostKeyStatus::Trusted) => Ok(true),
             Ok(HostKeyStatus::Changed { known_fingerprints }) => {
                 self.refuse(SshError::HostKeyChanged {

@@ -35,6 +35,8 @@ pub(crate) fn fingerprint(key: &PublicKey) -> String {
 /// How a presented key relates to what is recorded for the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostKeyStatus {
+    /// Marked `@revoked` for this host, whatever else is recorded.
+    Revoked,
     /// Exactly matches a recorded key.
     Trusted,
     /// Nothing recorded for this host.
@@ -56,6 +58,7 @@ pub enum HostKeyDecision {
 /// Asks the user (or a policy) whether to trust an **unknown** host key.
 /// Never consulted for changed keys: those fail with
 /// [`crate::SshError::HostKeyChanged`] and need an explicit remediation step.
+/// Nor for revoked ones ([`crate::SshError::HostKeyRevoked`]).
 pub trait HostKeyDecider: Send + Sync {
     fn decide<'a>(
         &'a self,

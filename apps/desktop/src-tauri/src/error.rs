@@ -84,6 +84,7 @@ impl From<SshError> for IpcError {
             SshError::Timeout { .. } => Self::new("timeout", message),
             SshError::Connect(_) => Self::new("connect_failed", message),
             SshError::HostKeyRejected { .. } => Self::new("host_key_rejected", message),
+            SshError::HostKeyRevoked { .. } => Self::new("host_key_revoked", message),
             SshError::HostKeyChanged {
                 host,
                 port,
@@ -193,6 +194,19 @@ mod tests {
         assert_eq!(json["code"], "host_key_changed");
         assert_eq!(json["detail"]["presented"], "SHA256:new");
         assert_eq!(json["detail"]["known"][0], "SHA256:old");
+    }
+
+    /// Not `host_key_changed`: the UI offers to remove the key for that one.
+    #[test]
+    fn a_revoked_host_key_has_its_own_code() {
+        let e = IpcError::from(AppError::Ssh(SshError::HostKeyRevoked {
+            host: "h".into(),
+            port: 22,
+            fingerprint: "SHA256:x".into(),
+        }));
+        assert_eq!(e.code, "host_key_revoked");
+        assert!(e.message.contains("h:22") && e.message.contains("SHA256:x"));
+        assert!(e.detail.is_none());
     }
 
     #[test]

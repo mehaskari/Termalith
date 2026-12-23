@@ -37,6 +37,11 @@ If a server's key **changes**, Termalith refuses to connect and shows both
 fingerprints. Only after the server's administrator confirms the change, use
 **Remove recorded key…** and connect again.
 
+A key that a line in `~/.ssh/known_hosts` marks as `@revoked` for a server
+is always refused, for jump hosts too, even if you trusted it in Termalith
+before. There is no way to accept it: ask the server's administrator for a
+new host key. `@cert-authority` lines are not used.
+
 ## Old switches and routers
 
 Older network devices often know only algorithms that modern SSH no longer

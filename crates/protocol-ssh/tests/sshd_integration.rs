@@ -208,6 +208,55 @@ async fn changed_host_key_is_refused_without_asking() {
     assert_eq!(kh.keys_for("127.0.0.1", s.port).unwrap(), vec![impostor]);
 }
 
+/// A store that trusts the server's key, next to a user file that revokes it
+/// for `hosts`.
+fn revoking(s: &TestSshd, name: &str, hosts: &str) -> Arc<FileKnownHosts> {
+    let user_file = s.path(&format!("{name}_user"));
+    std::fs::write(&user_file, format!("@revoked {hosts} {}", s.host_pub)).unwrap();
+    let kh = FileKnownHosts::new(s.path(name)).with_read_only(user_file);
+    for host in ["127.0.0.1", "localhost"] {
+        kh.add(host, s.port, &host_key(s)).unwrap();
+    }
+    Arc::new(kh)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_host_key_is_refused_without_asking() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    let hosts = format!("[127.0.0.1]:{}", s.port);
+    let decider = Fixed::new(HostKeyDecision::AcceptAndSave);
+    let kh = revoking(&s, "revoked", &hosts);
+    let r = SshSession::connect(&target(&s), &key_auth(&s), &opts(kh, decider.clone())).await;
+    match r.err().expect("must not connect") {
+        SshError::HostKeyRevoked { fingerprint, .. } => assert_eq!(fingerprint, fp(&host_key(&s))),
+        other => panic!("expected HostKeyRevoked, got {other:?}"),
+    }
+    assert_eq!(decider.calls(), 0);
+}
+
+/// Behind a jump host the target's key is checked the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_host_key_behind_a_jump_host_is_refused() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    let kh = revoking(&s, "revoked", &format!("[localhost]:{}", s.port));
+    let decider = Fixed::new(HostKeyDecision::AcceptAndSave);
+    let o = opts(kh, decider.clone());
+    let jump = SshSession::connect(&target(&s), &key_auth(&s), &o)
+        .await
+        .expect("the jump host's name is not revoked");
+    let behind = Target {
+        host: "localhost".into(),
+        ..target(&s)
+    };
+    let r = SshSession::connect_via(Arc::new(jump), &behind, &key_auth(&s), &o).await;
+    assert!(
+        matches!(r, Err(SshError::HostKeyRevoked { .. })),
+        "got {:?}",
+        r.err()
+    );
+    assert_eq!(decider.calls(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changed_host_key_of_other_algorithm_is_also_refused() {
     let s = sshd_or_skip!(SshdConfig::default()); // ed25519 host key

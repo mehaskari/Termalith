@@ -39,7 +39,7 @@ height and cursor before you save.
 | **Copy selected text automatically** | Selecting text in a terminal copies it, like many Linux terminals. |
 | **Right-click pastes** | Right-click in a terminal pastes instead of opening its menu (Shift+right-click still opens it). |
 | **Warn before risky pastes** | On by default. Shows the text first when it has several lines, ends with a line break, pipes a download into a shell, or contains invisible or control characters ([details](terminals.md#find-copy-and-links)). |
-| **Ask before closing a connected tab** | Off by default. When on, closing a tab whose SSH, Telnet, serial, file or desktop connection is open (with ×, the tab menu or the shortcut) asks first. Closing the main window or quitting Termalith (⌘Q, *Quit*) while connections are open asks too. Local terminals and dropped connections close at once. |
+| **Ask before closing a connected tab** | Off by default. When on, closing a tab whose SSH, Telnet, serial, file or desktop connection is open (with ×, the tab menu, *Close others* or the shortcut) asks first. Closing the main window or quitting Termalith (⌘Q, *Quit*) while connections are open asks too. Local terminals and dropped connections close at once. |
 | **Unix commands in PowerShell and cmd** | Windows only, off by default. New local PowerShell and cmd terminals get Unix commands (`ls`, `grep`, `cat`, `wc`… about 75). The Windows installers include Microsoft Coreutils (MIT), so nothing needs installing; an installed Microsoft Coreutils (`winget install Microsoft.Coreutils`, kept up to date by winget) is used instead when present, and Git for Windows or MSYS2 when neither is there. The row shows which one is used. Microsoft Coreutils goes before Windows' own commands (as its installer does; its `find` and `sort` are compatible), Git and MSYS2 after them. Only Termalith's terminals change, not the system PATH. |
 | **Log every new terminal** | Writes every new terminal's output to *Documents/Termalith Logs* as plain text. Logs may contain sensitive output. |
 
@@ -73,7 +73,7 @@ height and cursor before you save.
 | Setting | What it does |
 |---|---|
 | **Master password** | Encrypts saved passwords with a password asked at startup (at least 8 characters); **Set master password…**, **Change…**, **Turn off…**, **Lock now** or **Unlock…** ([details](passwords-and-data.md#master-password)). Acts at once. |
-| **Lock saved passwords after** | With a master password: after this long without keyboard or mouse use in Termalith, saved passwords lock until you enter it again (Never, 5, 15, 30 minutes, 1 or 4 hours). Open connections stay open. |
+| **Lock saved passwords after** | With a master password: after this long without keyboard or mouse use in Termalith, saved passwords lock until you enter it again (Never, 5, 15, 30 minutes, 1 or 4 hours). Open connections stay open. Work in terminals moved to their own window counts as use. |
 
 ## Shared sessions
 

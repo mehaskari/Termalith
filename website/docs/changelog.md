@@ -40,6 +40,34 @@
   from a shared credential could not be imported at all.
 - **Fixed:** on Windows in languages other than English, a serial port used by
   another program was reported as missing.
+- **Large session lists and folders respond much faster.** With thousands of
+  sessions, switching tabs and dragging no longer wait for the whole list; a
+  folder with thousands of files stays quick while you type and transfer.
+- **Terminals:** with many open, the first ones no longer go blank for
+  seconds. Copied, saved and moved output keeps wrapped lines whole. Keyword
+  colors go on in long and continuous output; the newest 1,000 colored words
+  are kept.
+- **Links in terminal output** open only with Cmd/Ctrl+click, whatever kind
+  they are, and pointing at one shows the address it really leads to.
+- **Remote desktop:** keys no longer stay pressed after you switch away, fast
+  typing loses nothing, and trackpad scrolling is calmer.
+- **Asks first:** opening more than 10 sessions at once, *Close others* while
+  connections are open (with *Ask before closing a connected tab*), closing a
+  connected Mosh tab, and deleting a snippet or macro.
+- **Tabs:** an automatic reconnect keeps the tab's place and no longer takes
+  the focus from the terminal you type in. Duplicating or splitting a Mosh tab
+  opens the session again.
+- **Dialogs:** the buttons stay visible in small windows, everything can be
+  reached with the keyboard, and contrast is better. <kbd>Esc</kbd> in
+  Credentials no longer closes the session editor behind it, and
+  <kbd>Enter</kbd> in the master password and shared session fields no longer
+  closes Settings.
+- **Fixed:** unlocking saved passwords from Settings reloaded the window.
+- **Fixed:** a finished upload took you back to its folder.
+- **Fixed:** Telnet's automatic login did not work with only a shared
+  credential.
+- **Fixed:** typing in a terminal's own window did not keep saved passwords
+  from locking; sessions outside folders could not be sorted by name again.
 - **Documentation:** the user guide, website and README are checked against
   the app and completed: more troubleshooting (serial consoles included),
   backup and moving to another computer, what is stored where, and the 0.8

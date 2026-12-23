@@ -38,7 +38,8 @@ rail on the left (**Local**, **Serial**) or the Home screen.
   port, folder or credential, or adds tags, all at once (only ticked fields
   change). Right-click a selected session (or **More**) for *Connect all*,
   *Open all and type into them at once*, *Delete N sessions…* and *Clear
-  selection*; <kbd>Esc</kbd> in the list clears it too. Sessions from a
+  selection*; <kbd>Esc</kbd> in the list clears it too. Termalith asks
+  before it opens more than 10 sessions at once. Sessions from a
   [shared file](#shared-session-files-team) are read-only, so edit and
   delete leave them out.
 - **User name optional for SSH:** leave *Username* empty and Termalith
@@ -135,7 +136,8 @@ Sessions are sorted by name until you place them yourself: drag a session
 onto another one to put it just above or below it (a line shows where).
 That folder then keeps your order, and sessions you add later come after
 the placed ones, by name. **Sort by name** in the folder's menu goes back
-to alphabetical order. Dragging is off while the search box has text, and
+to alphabetical order; for sessions outside folders, right-click the empty
+part of the list and choose **Sort top level by name**. Dragging is off while the search box has text, and
 the order is not part of session exports.
 
 ## Icons

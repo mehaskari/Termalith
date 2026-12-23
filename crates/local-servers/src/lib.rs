@@ -16,6 +16,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub mod ftp;
+mod guard;
+mod hosts;
 pub mod http;
 pub mod tftp;
 
@@ -197,6 +199,7 @@ pub async fn start(
         root,
         allow_uploads: config.allow_uploads,
         activity,
+        logins: guard::LoginGuard::default(),
     });
     let addr = SocketAddr::new(config.bind, config.port);
     let stop = CancellationToken::new();
@@ -238,12 +241,18 @@ pub async fn start(
     })
 }
 
+/// Pause after a failed accept or receive (out of file handles, for
+/// example): the next try would fail at once, in a loop at full CPU.
+pub(crate) const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// What every connection of one server shares.
 pub(crate) struct Shared {
     /// Canonical path of the shared folder.
     pub root: PathBuf,
     pub allow_uploads: bool,
     pub activity: ActivitySink,
+    /// Wrong logins so far, by address.
+    pub logins: guard::LoginGuard,
 }
 
 /// Compares secrets in time that does not depend on where they differ.

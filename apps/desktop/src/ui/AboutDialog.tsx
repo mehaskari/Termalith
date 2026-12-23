@@ -19,6 +19,11 @@ const COMPONENTS: Array<[string, string]> = [
   ["yserver (Windows X server)", "MIT"],
 ];
 
+/** A pre-release such as 1.0.0-rc.1; a plain 0.8.1 is a stable release. */
+export function isPreview(version: string | undefined): boolean {
+  return /^\d+\.\d+\.\d+-/.test(version ?? "");
+}
+
 function Link({ href, children }: { href: string; children: string }) {
   return (
     <button type="button" className="link" onClick={() => void openWebLink(href).catch(() => {})}>
@@ -81,7 +86,9 @@ export function AboutDialog({ info, onClose }: { info: AppInfo | null; onClose: 
             <h3>Termalith</h3>
             <p className="about-tagline">One workspace. Every connection.</p>
             <p className="hint">
-              Version {info?.version ?? "?"} (preview){info?.platform ? ` · ${info.platform}` : ""}
+              Version {info?.version ?? "?"}
+              {isPreview(info?.version) ? " (preview)" : ""}
+              {info?.platform ? ` · ${info.platform}` : ""}
             </p>
           </div>
         </div>

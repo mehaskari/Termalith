@@ -48,7 +48,7 @@ export function AuthPromptDialog({ prompt, onAnswer }: Props) {
             {f.text || `Answer ${i + 1}`}
             <input
               type={f.echo ? "text" : "password"}
-              autoFocus={i === 0}
+              data-autofocus={i === 0 ? "" : undefined}
               autoComplete={f.echo ? "one-time-code" : "off"}
               spellCheck={false}
               autoCapitalize="off"

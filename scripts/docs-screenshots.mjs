@@ -14,7 +14,8 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "website", "docs", "assets", "screenshots");
+// SHOTS_DIR writes elsewhere, to look at the pictures before replacing any.
+const OUT = process.env.SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "website", "docs", "assets", "screenshots");
 const MOCK = process.env.MOCK_URL || "http://localhost:1420/mock.html";
 const CHROMES = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
@@ -26,6 +27,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TRUST = `document.querySelectorAll("dialog button").forEach(b => { if (/Trust/.test(b.textContent)) b.click(); })`;
 const PASSWORD = `document.querySelector("dialog input[type=password]")?.focus()`;
 const TERMINAL = `document.querySelector(".xterm-helper-textarea")?.focus()`;
+// Cmd/Ctrl+click selects several sessions; right-click opens the terminal menu.
+const SELECT_THREE = `for (const name of ["core switch", "old switch", "web-01"])
+  [...document.querySelectorAll(".session")].find(e => e.textContent.includes(name))
+    .dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true, ctrlKey: true }))`;
+const TICK_ALL = `document.querySelectorAll("dialog input[type=checkbox]").forEach(c => c.click())`;
+const TERMINAL_MENU = `document.querySelector(".terminal-host")
+  .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 640, clientY: 320 }))`;
 // The mock accepts the password "secret".
 const login = (session) => [
   { load: true, click: session, wait: 2500 },
@@ -41,6 +49,9 @@ const PLAN = [
   { click: "Files", wait: 1800, shot: "main-window" },
   { click: "Tunnels", wait: 1200, shot: "tunnels" },
   { load: true, click: "New session", wait: 1200, shot: "session-dialog", clip: "dialog" },
+  { load: true, click: "New session", wait: 1200 }, { click: "Manage credentials", wait: 800, shot: "credentials", clip: "dialog dialog" },
+  { load: true, js: SELECT_THREE, wait: 500 }, { click: "Edit…", wait: 800 }, { js: TICK_ALL, wait: 500, shot: "bulk-edit", clip: "dialog" },
+  ...login("web-01, SSH"), { js: TERMINAL_MENU, wait: 600, shot: "terminal-menu" },
   { load: true, click: "Settings", wait: 1200, shot: "settings", clip: "dialog" },
   { load: true, click: "Keys", wait: 1200, shot: "ssh-keys", clip: "dialog" },
   { load: true, click: "Tools", wait: 1200, shot: "network-tools" },

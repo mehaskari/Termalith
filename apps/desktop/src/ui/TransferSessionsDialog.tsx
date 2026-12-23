@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { exportSessions, importSessions, isIpcError } from "../terminal/api";
 import { Dialog } from "./Dialog";
 
@@ -16,8 +16,14 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const doneRef = useRef<HTMLButtonElement>(null);
   /** After an import with entries left out: the summary and every reason. */
   const [result, setResult] = useState<{ summary: string; notImported: string[] } | null>(null);
+  // The Import button is gone then; keep the keyboard in the dialog.
+  useEffect(() => {
+    if (result) doneRef.current?.focus();
+  }, [result]);
 
   useEffect(() => {
     if (mode !== "export") return;
@@ -32,9 +38,10 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
 
   async function runImport() {
     setError(null);
+    setBusy(true);
     try {
       const r = await importSessions(text);
-      const parts = [`Imported ${r.created.length} session(s)`];
+      const parts = [`Imported ${r.created.length} session${r.created.length === 1 ? "" : "s"}`];
       if (r.skipped.length) parts.push(`skipped ${r.skipped.length} existing`);
       if (r.unresolvedJumps.length) parts.push(`jump host not found for ${r.unresolvedJumps.join(", ")}`);
       const summary = parts.join("; ") + ".";
@@ -43,6 +50,8 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
       else onDone(summary);
     } catch (e) {
       setError(isIpcError(e) ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -55,10 +64,14 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
     }
   }
 
+  // Once sessions are in, Esc finishes too, so the list shows them.
+  const close = result ? () => onDone(result.summary) : onCancel;
+
   return (
     <Dialog
+      className="dialog-long"
       title={mode === "export" ? (folder ? `Export folder ${folder}` : "Export sessions") : "Import sessions"}
-      onCancel={onCancel}
+      onCancel={close}
       actions={
         mode === "export" ? (
           <>
@@ -70,7 +83,7 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
             </button>
           </>
         ) : result ? (
-          <button type="button" className="primary" onClick={() => onDone(result.summary)}>
+          <button type="button" className="primary" ref={doneRef} onClick={close}>
             Done
           </button>
         ) : (
@@ -78,18 +91,20 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
             <button type="button" onClick={onCancel}>
               Cancel
             </button>
-            <button type="button" className="primary" disabled={!text.trim()} onClick={() => void runImport()}>
+            <button type="button" className="primary" disabled={busy || !text.trim()} onClick={() => void runImport()}>
               Import
             </button>
           </>
         )
       }
     >
+      {!result && (
       <p className="hint">
         {mode === "export"
           ? "Sessions without passwords or keychain entries. Key files are referenced by path."
           : "Paste a Termalith session export, a MobaXterm .mxtsessions file (SSH, SFTP, Telnet, RDP, VNC and FTP sessions), PuTTY sessions exported with reg export HKCU\\Software\\SimonTatham\\PuTTY\\Sessions putty.reg (SSH and Telnet), or a FileZilla sitemanager.xml (FTP, FTPS, SFTP). Sessions already there (same name in the same folder) are skipped."}
       </p>
+      )}
       {savedTo && (
         <p className="hint">
           Saved a copy to <code>{savedTo}</code>
@@ -111,7 +126,7 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
         value={text}
         readOnly={mode === "export"}
         spellCheck={false}
-        placeholder={mode === "import" ? '{ "format": "termalith-sessions", … }  or  [Bookmarks] …' : ""}
+        placeholder={mode === "import" ? '{ "format": "termalith-sessions", … }  or  [Bookmarks] …' : error ? "" : "Preparing…"}
         onChange={(e) => setText(e.target.value)}
         aria-label={mode === "export" ? "Exported sessions" : "Sessions to import"}
       />

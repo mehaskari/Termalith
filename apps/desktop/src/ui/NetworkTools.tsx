@@ -15,6 +15,7 @@ import {
   wakeOnLan,
 } from "../terminal/api";
 import type { DroppedFile } from "../terminal/api";
+import { Copy } from "lucide-react";
 import { ServersTool } from "./ServersTool";
 import { calcSubnet } from "./subnet";
 
@@ -114,7 +115,7 @@ function ProbeTool({ kind }: { kind: "ping" | "traceroute" }) {
         )}
       </div>
       <pre className="tool-output" aria-live="polite">{lines.join("\n")}</pre>
-      {status && <p className="hint">{status}</p>}
+      {status && <p className="hint" role="status">{status}</p>}
     </form>
   );
 }
@@ -145,7 +146,7 @@ function TcpTool() {
           Check
         </button>
       </div>
-      {result && <p className="tool-result">{result}</p>}
+      {result && <p className="tool-result" role="status">{result}</p>}
     </form>
   );
 }
@@ -173,7 +174,7 @@ function DnsTool() {
       {Array.isArray(result) ? (
         <pre className="tool-output">{result.join("\n")}</pre>
       ) : (
-        result && <p className="tool-result">{result}</p>
+        result && <p className="tool-result" role="status">{result}</p>
       )}
     </form>
   );
@@ -260,7 +261,7 @@ function ScanTool() {
       <p className="hint">
         Only scan hosts you are allowed to test. Checked {checked}; open: {open.length ? open.join(", ") : "none yet"}
       </p>
-      {status && <p className="tool-result">{status}</p>}
+      {status && <p className="tool-result" role="status">{status}</p>}
     </form>
   );
 }
@@ -337,14 +338,14 @@ function LanTool() {
         port filtered stays hidden. /22 to /30. Only scan networks you are allowed to test.
       </p>
       {status && (
-        <p className="tool-result">
+        <p className="tool-result" role="status">
           {status} {hosts.length} host{hosts.length === 1 ? "" : "s"} found.
         </p>
       )}
       {hosts.length > 0 && (
         <table className="lan-hosts">
           <thead>
-            <tr><th>Address</th><th>Hardware address</th><th>Open ports</th></tr>
+            <tr><th scope="col">Address</th><th scope="col">Hardware address</th><th scope="col">Open ports</th></tr>
           </thead>
           <tbody>
             {hosts.map((h) => (
@@ -429,10 +430,10 @@ function BandwidthTool() {
           </button>
         )}
       </div>
-      <div className="row">
-        <label>
-          Seconds{" "}
-          <input className="port" value={seconds} inputMode="numeric" aria-label="Seconds"
+      <div className="row tool-options">
+        <label className="tool-seconds">
+          Seconds
+          <input className="port" value={seconds} inputMode="numeric"
             onChange={(e) => setSeconds(e.target.value.replace(/[^0-9]/g, ""))} />
         </label>
         <label className="checkbox">
@@ -456,7 +457,7 @@ function BandwidthTool() {
           ))}
         </ol>
       )}
-      {status && <p className="tool-result">{status}</p>}
+      {status && <p className="tool-result" role="status">{status}</p>}
     </form>
   );
 }
@@ -486,7 +487,7 @@ function WolTool() {
       <input value={broadcast} placeholder="Broadcast address (optional), e.g. 192.168.1.255" spellCheck={false}
         onChange={(e) => setBroadcast(e.target.value)} aria-label="Broadcast address" />
       <p className="hint">The computer must have Wake-on-LAN enabled and be on this network (or the broadcast must reach it).</p>
-      {result && <p className="tool-result">{result}</p>}
+      {result && <p className="tool-result" role="status">{result}</p>}
     </form>
   );
 }
@@ -514,7 +515,7 @@ function LocalTool() {
         Addresses of this computer&apos;s network interfaces, read from the system. Nothing is sent; Termalith does not
         look up your public address.
       </p>
-      <div className="row">
+      <div className="row tool-options">
         <button type="button" onClick={load}>
           Refresh
         </button>
@@ -554,7 +555,7 @@ function LocalTool() {
                 </td>
                 <td>
                   <button type="button" className="icon" aria-label={`Copy ${a.address}`} title="Copy" onClick={() => copy(a.address)}>
-                    ⧉
+                    <Copy size={13} aria-hidden="true" />
                   </button>
                 </td>
               </tr>

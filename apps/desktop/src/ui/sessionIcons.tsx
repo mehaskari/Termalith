@@ -193,6 +193,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { SessionIcon } from "../terminal/api";
+import { radioKeyDown } from "./menuKeys";
 
 /**
  * Pictures for sessions and folders: a curated part of Lucide (ISC
@@ -320,13 +321,15 @@ export function IconPicker({
       pictures: g.pictures.filter((p) => p.label.toLowerCase().includes(q) || g.label.toLowerCase().includes(q)),
     })).filter((g) => g.pictures.length > 0);
   }, [query]);
+  // One Tab stop for all pictures: the chosen one, else the first shown.
+  const shown = groups.flatMap((g) => g.pictures.map((p) => p.slug));
+  const tabStop = chosen !== null && shown.includes(chosen) ? chosen : shown[0];
   return (
     <div className="icon-picker">
       <div className="icon-picker-head">
         <button
           type="button"
-          role="radio"
-          aria-checked={value === null}
+          aria-pressed={value === null}
           className="icon-choice auto"
           onClick={() => onChange(null)}
         >
@@ -339,20 +342,25 @@ export function IconPicker({
           aria-label="Search icons"
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter filters nothing more; it must not submit the form around.
+            if (e.key === "Enter") e.preventDefault();
+          }}
         />
       </div>
-      <div className="icon-groups">
+      <div className="icon-groups" role="radiogroup" aria-label="Icon" onKeyDown={radioKeyDown}>
         {groups.length === 0 && <p className="hint">No icon matches.</p>}
         {groups.map((g) => (
           <section key={g.label} aria-label={g.label}>
             <h4>{g.label}</h4>
-            <div className="icon-grid" role="radiogroup" aria-label={g.label}>
+            <div className="icon-grid">
               {g.pictures.map((p) => (
                 <button
                   key={p.slug}
                   type="button"
                   role="radio"
                   aria-checked={chosen === p.slug}
+                  tabIndex={p.slug === tabStop ? 0 : -1}
                   aria-label={p.label}
                   title={p.label}
                   className="icon-choice"
@@ -366,11 +374,12 @@ export function IconPicker({
         ))}
       </div>
       {value && (
-        <div className="icon-colors" role="radiogroup" aria-label="Icon color">
+        <div className="icon-colors" role="radiogroup" aria-label="Icon color" onKeyDown={radioKeyDown}>
           <button
             type="button"
             role="radio"
             aria-checked={color === null}
+            tabIndex={ICON_COLORS.some((c) => c.value === color) ? -1 : 0}
             className="color-choice none"
             title="Default color"
             aria-label="Default color"
@@ -382,6 +391,7 @@ export function IconPicker({
               type="button"
               role="radio"
               aria-checked={color === c.value}
+              tabIndex={color === c.value ? 0 : -1}
               className="color-choice"
               title={c.name}
               aria-label={c.name}

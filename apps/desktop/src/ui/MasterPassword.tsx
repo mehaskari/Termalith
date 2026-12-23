@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   type MasterStatus,
   isIpcError,
@@ -30,20 +31,28 @@ function ForgotPassword({ onDone }: { onDone: (reset: boolean) => void }) {
       </button>
     );
   return (
-    <div className="pane-warning">
-      It cannot be recovered. Resetting deletes every saved password and the master password; you then
-      enter server passwords again.
-      <button
-        type="button"
-        className="danger"
-        onClick={() => masterReset().then(() => onDone(true), (e) => setError(message(e)))}
-      >
-        Delete saved passwords
-      </button>
-      <button type="button" onClick={() => setAsking(false)}>
-        Cancel
-      </button>
-      {error && <span role="alert"> {error}</span>}
+    <div className="forgot-password">
+      <p>
+        It cannot be recovered. Resetting deletes every saved password and the master password; you then enter
+        server passwords again.
+      </p>
+      <div className="row">
+        <button type="button" onClick={() => setAsking(false)}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => masterReset().then(() => onDone(true), (e) => setError(message(e)))}
+        >
+          Delete saved passwords
+        </button>
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -56,6 +65,8 @@ export function UnlockDialog({ onClose, onReset }: { onClose: () => void; onRese
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    // React passes it on to the settings form, which must not save and close.
+    e.stopPropagation();
     setBusy(true);
     setError(null);
     try {
@@ -91,7 +102,7 @@ export function UnlockDialog({ onClose, onReset }: { onClose: () => void; onRese
         </p>
         <label className="span-2">
           Master password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-autofocus="" />
         </label>
         {error && (
           <p className="form-error span-2" role="alert">
@@ -134,6 +145,15 @@ export function MasterPasswordSettings({
   const [error, setError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
 
+  // Set, Change, Unlock and so on replace the control that had the focus:
+  // keep the keyboard on this section's buttons.
+  const actions = useRef<HTMLDivElement>(null);
+  const used = useRef(false);
+  useEffect(() => {
+    if (mode !== "idle" || unlocking) used.current = true;
+    else if (used.current && document.activeElement === document.body) actions.current?.querySelector("button")?.focus();
+  }, [mode, unlocking, status]);
+
   const refresh = () => masterStatus().then(setStatus, () => {});
   useEffect(() => {
     void refresh();
@@ -154,6 +174,9 @@ export function MasterPasswordSettings({
       : needsNew && next !== confirm
         ? "The two passwords differ."
         : null;
+  // "Differ" only once the second one is being typed.
+  const shownProblem = needsNew && next && (confirm || next.length < MIN_LENGTH) ? problem : null;
+  const ready = !busy && !(needsNew && problem) && (mode === "set" || current !== "");
 
   async function run() {
     setBusy(true);
@@ -185,7 +208,7 @@ export function MasterPasswordSettings({
             : "Optional: protect saved passwords with a password Termalith asks for at startup. It cannot be recovered if forgotten."}
       </p>
       {mode === "idle" && (
-        <div className="pane-actions">
+        <div className="pane-actions" ref={actions}>
           {!status.protected && (
             <button type="button" onClick={() => setMode("set")}>
               Set master password…
@@ -216,7 +239,15 @@ export function MasterPasswordSettings({
         </div>
       )}
       {mode !== "idle" && (
-        <div className="form-grid">
+        <div
+          className="form-grid"
+          onKeyDown={(e) => {
+            // Enter here means Set, Change or Turn off, not Save in Settings.
+            if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+            e.preventDefault();
+            if (ready) void run();
+          }}
+        >
           {(mode === "change" || mode === "off") && (
             <label className="span-2">
               Current master password
@@ -241,9 +272,9 @@ export function MasterPasswordSettings({
               again.
             </p>
           )}
-          {(error || (needsNew && next && problem)) && (
+          {(error || shownProblem) && (
             <p className="form-error span-2" role="alert">
-              {error ?? problem}
+              {error ?? shownProblem}
             </p>
           )}
           <div className="pane-actions span-2">
@@ -253,7 +284,7 @@ export function MasterPasswordSettings({
             <button
               type="button"
               className="primary"
-              disabled={busy || (needsNew && !!problem) || ((mode === "change" || mode === "off") && !current)}
+              disabled={!ready}
               onClick={() => void run()}
             >
               {mode === "set" ? "Set" : mode === "change" ? "Change" : "Turn off"}
@@ -272,15 +303,19 @@ export function MasterPasswordSettings({
           )}
         </div>
       )}
-      {unlocking && (
-        <UnlockDialog
-          onReset={onReset}
-          onClose={() => {
-            setUnlocking(false);
-            void refresh();
-          }}
-        />
-      )}
+      {/* Outside the settings form: browsers do not pass on the submit event of
+          a form inside a form, so unlocking would reload the whole window. */}
+      {unlocking &&
+        createPortal(
+          <UnlockDialog
+            onReset={onReset}
+            onClose={() => {
+              setUnlocking(false);
+              void refresh();
+            }}
+          />,
+          document.body,
+        )}
     </fieldset>
   );
 }

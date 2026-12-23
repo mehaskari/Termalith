@@ -95,6 +95,9 @@ export function PermissionsDialog(props: {
             if (p !== null) setMode(p);
             setError(null);
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !busy) void submit();
+          }}
         />
         <code className="perm-string">{modeString(parseOctal(text) ?? mode)}</code>
       </label>

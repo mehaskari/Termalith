@@ -426,7 +426,16 @@ mod tests {
             })
         };
         let mut buf = [0u8; 8];
-        assert_eq!(device(3, false).read(&mut buf).unwrap(), 1);
+        // On a busy machine the data may only be seen by a later read, as in
+        // the hub's read loop.
+        let mut slow = device(3, false);
+        let n = loop {
+            match slow.read(&mut buf) {
+                Err(e) if is_retry(e.kind()) => {}
+                r => break r.unwrap(),
+            }
+        };
+        assert_eq!((n, buf[0]), (1, b'#'));
         let quiet = device(usize::MAX, false).read(&mut buf).unwrap_err();
         assert_eq!(quiet.kind(), ErrorKind::TimedOut, "no data yet");
         let gone = device(0, true).read(&mut buf).unwrap_err();

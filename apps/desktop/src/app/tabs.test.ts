@@ -141,6 +141,12 @@ describe("a reconnected tab", () => {
     expect(await sources(tabs[0])).toEqual([40]);
   });
 
+  it("keeps a name the user gave it, and only that", () => {
+    const again = (old: Tab) => replaceTab([old, fresh(4, { title: "web1" })], 1, 4, 5)[0]?.title;
+    expect(again(tab(1, { title: "my server", renamed: true }))).toBe("my server");
+    expect(again(tab(1, { title: "old name" }))).toBe("web1");
+  });
+
   it("gets its own layout when several reconnect at once", async () => {
     let tabs = [
       tab(1, { filesOpen: true, splits: [pane(10, 1)] }),

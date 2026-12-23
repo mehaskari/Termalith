@@ -95,10 +95,11 @@ export function patched(tabs: Tab[], key: number, patch: Partial<Tab>): Tab[] {
   return tabs.map((x) => (x === t ? { ...x, ...patch } : x));
 }
 
-/** What a reconnected tab takes over: its side panel and its split panes. */
-function layout(t: Tab): Pick<Tab, "filesOpen" | "tunnelsOpen" | "snippetsOpen" | "followFolder" | "direction" | "splits"> {
+/** What a reconnected tab takes over: its side panel, its split panes and the name the user gave it. */
+function layout(t: Tab): Partial<Tab> & Pick<Tab, "splits"> {
   const { filesOpen, tunnelsOpen, snippetsOpen, followFolder, direction, splits } = t;
-  return { filesOpen, tunnelsOpen, snippetsOpen, followFolder, direction, splits };
+  const name = t.renamed ? { title: t.title, renamed: true } : {};
+  return { filesOpen, tunnelsOpen, snippetsOpen, followFolder, direction, splits, ...name };
 }
 
 /**
@@ -168,6 +169,8 @@ export interface SplitPane {
 export interface Tab {
   key: number;
   title: string;
+  /** The user chose the title, so a reconnect keeps it. */
+  renamed?: boolean;
   kind: "local" | "ssh" | "serial" | "tools" | "desktop" | "editor" | "telnet" | "files" | "diff" | "rdp" | "home";
   /** A files tab on a protocol without terminals (FTP). */
   noShell?: boolean;
@@ -235,7 +238,7 @@ export function useTabs() {
   }, []);
 
   const renameTab = useCallback((key: number, title: string) => {
-    setTabs((t) => patched(t, key, { title }));
+    setTabs((t) => patched(t, key, { title, renamed: true }));
   }, []);
 
   const patchTab = useCallback((key: number, patch: Partial<Tab>) => {

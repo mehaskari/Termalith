@@ -307,6 +307,13 @@ export function TerminalView({
       if (typed) callbacks.current.onInput?.(data);
     });
 
+    // Mouse reports in the encoding from before SGR (mc, old vim). Positions
+    // past column 95 are bytes above 127, which the text channel would
+    // change, so those are left out.
+    const onBinary = term.onBinary((data) => {
+      if (!exited && !startFailed && /^[\x00-\x7f]*$/.test(data)) void input.push(data);
+    });
+
     let resizeFrame = 0;
     const onResize = term.onResize(({ cols, rows }) => {
       cancelAnimationFrame(resizeFrame);
@@ -333,6 +340,7 @@ export function TerminalView({
       host.removeEventListener("paste", onPaste, true);
       cancelAnimationFrame(resizeFrame);
       onData.dispose();
+      onBinary.dispose();
       onResize.dispose();
       if (id !== null && !terminalRef.current.moved) void closeTerminal(id).catch(() => {});
       highlighter.dispose();

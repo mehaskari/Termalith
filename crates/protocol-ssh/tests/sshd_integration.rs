@@ -410,6 +410,101 @@ async fn connect_times_out_on_silent_server() {
     assert!(start.elapsed() < Duration::from_secs(3));
 }
 
+/// A port that accepts connections and never says anything.
+async fn silent_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok(conn) = listener.accept().await {
+            open.push(conn);
+        }
+    });
+    port
+}
+
+/// The overall limit leaves the user minutes for the host-key question; a
+/// server or proxy that does not answer must not use them up.
+#[tokio::test]
+async fn silent_servers_and_proxies_fail_long_before_the_overall_limit() {
+    let port = silent_port().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = opts(
+        Arc::new(FileKnownHosts::new(dir.path().join("kh"))),
+        Arc::new(RejectUnknown),
+    );
+    o.timeout = Duration::from_secs(300);
+    o.handshake_timeout = Duration::from_millis(200);
+    let t = Target {
+        host: "127.0.0.1".into(),
+        port,
+        user: "nobody".into(),
+    };
+    let auth = Auth::Password(Zeroizing::new(String::new()));
+    let within = Duration::from_secs(60);
+    let r = tokio::time::timeout(within, SshSession::connect(&t, &auth, &o)).await;
+    let e = r.expect("server given up").err().unwrap().to_string();
+    assert!(e.contains("does not answer like an SSH server"), "{e}");
+
+    o.connect_timeout = Duration::from_millis(200);
+    o.proxy = Some(protocol_ssh::Proxy {
+        kind: protocol_ssh::ProxyKind::Socks5,
+        host: "127.0.0.1".into(),
+        port,
+        auth: None,
+    });
+    let r = tokio::time::timeout(within, SshSession::connect(&t, &auth, &o)).await;
+    let e = r.expect("proxy given up").err().unwrap().to_string();
+    assert!(e.contains("through the proxy"), "{e}");
+}
+
+/// Takes its time, like a user reading the host-key question.
+struct Slow(Duration);
+
+impl HostKeyDecider for Slow {
+    fn decide<'a>(
+        &'a self,
+        _info: &'a HostKeyInfo,
+    ) -> Pin<Box<dyn Future<Output = HostKeyDecision> + Send + 'a>> {
+        Box::pin(async move {
+            tokio::time::sleep(self.0).await;
+            HostKeyDecision::AcceptOnce
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_key_question_may_take_longer_than_connecting() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    let limit = Duration::from_secs(4);
+    let mut o = opts(known_hosts(&s), Arc::new(Slow(limit * 5 / 4)));
+    o.connect_timeout = limit;
+    o.handshake_timeout = limit;
+    let sess = SshSession::connect(&target(&s), &key_auth(&s), &o)
+        .await
+        .unwrap_or_else(|e| panic!("{e}\n{}", s.log()));
+    sess.disconnect().await.unwrap();
+}
+
+/// Behind a jump host the server is given up the same way, and the jump
+/// connection stays usable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_server_behind_a_jump_host_is_given_up() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    let jump = Arc::new(connect_trusted(&s).await);
+    let mut t = target(&s);
+    t.port = silent_port().await;
+    let mut o = opts(known_hosts(&s), Arc::new(RejectUnknown));
+    o.timeout = Duration::from_secs(300);
+    o.handshake_timeout = Duration::from_millis(300);
+    let auth = key_auth(&s);
+    let connecting = SshSession::connect_via(jump.clone(), &t, &auth, &o);
+    let r = tokio::time::timeout(Duration::from_secs(60), connecting).await;
+    let e = r.expect("given up").err().unwrap().to_string();
+    assert!(e.contains("does not answer like an SSH server"), "{e}");
+    assert_eq!(jump.exec("printf up").await.unwrap().stdout, b"up");
+}
+
 /// Real password authentication needs a root-run sshd and a real account, so
 /// it runs only where CI provides one via environment variables.
 #[tokio::test(flavor = "multi_thread")]

@@ -1,14 +1,21 @@
 //! Connection, authentication and channels.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use russh::client::{self, Handle, Msg};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key};
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect};
 use russh_sftp::client::SftpSession;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::host_key::{HostKeyDecider, HostKeyDecision, HostKeyInfo, HostKeyStatus};
@@ -69,6 +76,14 @@ pub struct ConnectOptions {
     /// Covers TCP connect, key exchange, host-key decision and
     /// authentication.
     pub timeout: Duration,
+    /// Covers only reaching the server: address lookup, TCP connect, and
+    /// the way there through a proxy or jump host. Nothing here waits for
+    /// the user, so it can be much shorter than `timeout`; the system's own
+    /// limit is over a minute per address.
+    pub connect_timeout: Duration,
+    /// Covers the time from there until the server showed its host key. A
+    /// server that accepts connections but never says anything ends here.
+    pub handshake_timeout: Duration,
     pub keepalive: Option<Duration>,
     /// Answers keyboard-interactive prompts (one-time codes etc.). Without
     /// one, only a plain password prompt can be answered.
@@ -95,6 +110,9 @@ impl ConnectOptions {
             known_hosts,
             decider,
             timeout: Duration::from_secs(30),
+            connect_timeout: Duration::from_secs(20),
+            // Old devices need many seconds for the key exchange.
+            handshake_timeout: Duration::from_secs(60),
             keepalive: Some(Duration::from_secs(30)),
             kbd: None,
             agent_forward: None,
@@ -105,6 +123,55 @@ impl ConnectOptions {
     }
 }
 
+/// Connects to `host:port` within `limit`.
+async fn connect_tcp(host: &str, port: u16, limit: Duration) -> Result<TcpStream, SshError> {
+    let end = Instant::now() + limit;
+    let timeout = || SshError::Timeout {
+        host: host.to_owned(),
+        port,
+    };
+    let addresses: Vec<_> = tokio::time::timeout_at(end, tokio::net::lookup_host((host, port)))
+        .await
+        .map_err(|_| timeout())?
+        .map_err(|e| SshError::Connect(e.to_string()))?
+        .collect();
+    let stream = match first_to_answer(&addresses, end, TcpStream::connect).await {
+        Ok(stream) => stream,
+        Err(None) => return Err(timeout()),
+        Err(Some(e)) => return Err(SshError::Connect(e.to_string())),
+    };
+    // Every key press is a small packet. Without this, Nagle's algorithm
+    // holds a key back until the server acknowledged the previous one, and
+    // typing on slow devices (switches, delayed ACKs) lags. russh does it
+    // only for connections it opens itself.
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
+/// Tries `addresses` in order. They share the time until `end`, so one that
+/// never answers (often IPv6) leaves some for the next. The error is that of
+/// the last address; `None` means it did not answer.
+async fn first_to_answer<T, F>(
+    addresses: &[SocketAddr],
+    end: Instant,
+    connect: impl Fn(SocketAddr) -> F,
+) -> Result<T, Option<std::io::Error>>
+where
+    F: Future<Output = std::io::Result<T>>,
+{
+    let mut last = Some(std::io::Error::other("the name has no address"));
+    for (i, address) in addresses.iter().enumerate() {
+        let left = end.saturating_duration_since(Instant::now());
+        let share = left / (addresses.len() - i) as u32;
+        last = match tokio::time::timeout(share, connect(*address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => Some(e),
+            Err(_) => None,
+        };
+    }
+    Err(last)
+}
+
 pub(crate) struct ClientHandler {
     host: String,
     port: u16,
@@ -113,6 +180,8 @@ pub(crate) struct ClientHandler {
     /// Why the host key was refused, so `connect` can return a typed error
     /// instead of russh's generic one.
     refusal: Arc<Mutex<Option<SshError>>>,
+    /// Set once the server showed its host key.
+    key_shown: CancellationToken,
     remote_forwards: RemoteForwards,
     /// Local agent that server-opened agent channels are bridged to; only
     /// set when the user enabled agent forwarding for this connection.
@@ -278,6 +347,7 @@ impl client::Handler for ClientHandler {
         &mut self,
         presented: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        self.key_shown.cancel();
         let key = match presented {
             PublicKeyOrCertificate::PublicKey { key, .. } => key,
             PublicKeyOrCertificate::Certificate(_) => {
@@ -337,15 +407,35 @@ fn client_config(legacy_algorithms: bool, keepalive: Option<Duration>) -> client
     client::Config {
         preferred: algorithms::preferred(legacy_algorithms),
         keepalive_interval: keepalive,
-        // Every key press is a small packet. Without this, Nagle's algorithm
-        // holds a key back until the server acknowledged the previous one,
-        // and typing on slow devices (switches, delayed ACKs) lags.
-        nodelay: true,
         ..Default::default()
     }
 }
 
+/// What an SSH connection can run over.
+trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
 impl SshSession {
+    /// Asks this jump host for a tunnel to `host:port`.
+    async fn open_tunnel(
+        &self,
+        host: &str,
+        port: u16,
+        limit: Duration,
+    ) -> Result<russh::Channel<Msg>, SshError> {
+        let opening = self
+            .handle
+            .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0);
+        let why = match tokio::time::timeout(limit, opening).await {
+            Ok(Ok(channel)) => return Ok(channel),
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => "no answer".to_owned(),
+        };
+        Err(SshError::Connect(format!(
+            "the jump host could not open a tunnel to {host}:{port}: {why}"
+        )))
+    }
+
     pub async fn connect(
         target: &Target,
         auth: &Auth,
@@ -390,6 +480,7 @@ impl SshSession {
     ) -> Result<Self, SshError> {
         let config = Arc::new(client_config(opts.legacy_algorithms, opts.keepalive));
         let refusal = Arc::new(Mutex::new(None));
+        let key_shown = CancellationToken::new();
         let remote_forwards: RemoteForwards = Arc::default();
         let x11_state = opts
             .x11
@@ -401,35 +492,43 @@ impl SshSession {
             known_hosts: Arc::clone(&opts.known_hosts),
             decider: Arc::clone(&opts.decider),
             refusal: Arc::clone(&refusal),
+            key_shown: key_shown.clone(),
             remote_forwards: Arc::clone(&remote_forwards),
             agent_forward: opts.agent_forward.clone(),
             x11: x11_state.clone(),
         };
-        let connected = match &via {
-            None => match &opts.proxy {
-                None => client::connect(config, (target.host.as_str(), target.port), handler).await,
-                Some(p) => {
-                    let stream = crate::proxy::connect(p, &target.host, target.port).await?;
-                    client::connect_stream(config, stream, handler).await
-                }
-            },
-            Some(jump) => {
-                let channel = jump
-                    .handle
-                    .channel_open_direct_tcpip(
-                        target.host.as_str(),
-                        u32::from(target.port),
-                        "127.0.0.1",
-                        0,
-                    )
+        let limit = opts.connect_timeout;
+        let stream: Box<dyn Stream> = match (&via, &opts.proxy) {
+            (None, None) => Box::new(connect_tcp(&target.host, target.port, limit).await?),
+            (None, Some(p)) => {
+                let connecting = crate::proxy::connect(p, &target.host, target.port);
+                let stream = tokio::time::timeout(limit, connecting)
                     .await
-                    .map_err(|e| {
+                    .map_err(|_| {
                         SshError::Connect(format!(
-                            "the jump host could not open a tunnel to {}:{}: {e}",
-                            target.host, target.port
+                            "no answer from {}:{} through the proxy {}:{}",
+                            target.host, target.port, p.host, p.port
                         ))
-                    })?;
-                client::connect_stream(config, channel.into_stream(), handler).await
+                    })??;
+                Box::new(stream)
+            }
+            (Some(jump), _) => Box::new(
+                jump.open_tunnel(&target.host, target.port, limit)
+                    .await?
+                    .into_stream(),
+            ),
+        };
+        let handshake = client::connect_stream(config, stream, handler);
+        tokio::pin!(handshake);
+        let connected = tokio::select! {
+            r = &mut handshake => r,
+            // From here on the user may be reading the host-key question.
+            () = key_shown.cancelled() => handshake.await,
+            () = tokio::time::sleep(opts.handshake_timeout) => {
+                return Err(SshError::Connect(format!(
+                    "{}:{} accepted the connection but does not answer like an SSH server",
+                    target.host, target.port
+                )));
             }
         };
         let mut handle = match connected {
@@ -937,10 +1036,41 @@ fn kbd_follows(auth: &Auth, result: &client::AuthResult) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn key_presses_are_sent_at_once() {
+    #[tokio::test]
+    async fn key_presses_are_sent_at_once() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let stream = connect_tcp("127.0.0.1", port, Duration::from_secs(20))
+            .await
+            .unwrap();
+        assert!(
+            stream.nodelay().unwrap(),
+            "Nagle's algorithm makes typing lag"
+        );
         let config = client_config(false, Some(Duration::from_secs(30)));
-        assert!(config.nodelay, "Nagle's algorithm makes typing lag");
         assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_leaves_time_for_the_next() {
+        let dead: SocketAddr = "[2001:db8::1]:22".parse().unwrap();
+        let good: SocketAddr = "192.0.2.1:22".parse().unwrap();
+        let connect = async |to: SocketAddr| {
+            if to == dead {
+                std::future::pending::<()>().await;
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Ok(to)
+        };
+        let start = Instant::now();
+        let limit = Duration::from_secs(20);
+        let r = first_to_answer(&[dead, good], start + limit, connect).await;
+        assert_eq!(r.unwrap(), good);
+        assert_eq!(start.elapsed().as_secs(), 13);
+
+        let start = Instant::now();
+        let r = first_to_answer(&[dead, dead], start + limit, connect).await;
+        assert!(matches!(r, Err(None)), "a timeout: {r:?}");
+        assert_eq!(start.elapsed().as_secs(), 20);
     }
 }

@@ -346,8 +346,16 @@ impl TerminalHub {
                 Box::new(tcp)
             }
             (Some(ssh), _) => Box::new(
-                ssh.open_direct_tcpip(host, port, std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
-                    .await?,
+                tokio::time::timeout(
+                    TELNET_CONNECT_TIMEOUT,
+                    ssh.open_direct_tcpip(
+                        host,
+                        port,
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                    ),
+                )
+                .await
+                .map_err(|_| AppError::Network(format!("{host}:{port} did not answer")))??,
             ),
         };
         self.open_telnet_stream(stream, via, size, login, sink)

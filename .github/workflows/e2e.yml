@@ -83,8 +83,8 @@ jobs:
       - name: Build the app (debug, embedded frontend)
         run: corepack pnpm --filter @termalith/desktop tauri build --debug --no-bundle
 
-      - name: Install tauri-driver
-        shell: bash
+      - name: Install tauri-driver (Linux)
+        if: runner.os == 'Linux'
         run: cargo install tauri-driver --version 2.2.0 --locked --root "$RUNNER_TEMP/tools"
 
       - name: End-to-end test (Linux, Xvfb)
@@ -113,10 +113,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          export PATH="$(cygpath "$RUNNER_TEMP")/tools/bin:$PATH"
           node scripts/e2e.mjs target/debug/termalith-desktop.exe "$RUNNER_TEMP\\edgedriver\\msedgedriver.exe"
 
-      - name: Keep the screenshots
+      - name: Keep the screenshots and the driver's log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

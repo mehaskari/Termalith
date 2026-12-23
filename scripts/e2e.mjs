@@ -2,19 +2,20 @@
 // clicks and types through WebDriver, so it covers what the UI mock and the
 // Rust tests cannot. No npm packages.
 //
-// Usage: node scripts/e2e.mjs <app binary> [native driver]
-// Needs `tauri-driver` in PATH; on Linux run it under xvfb-run.
+// Usage: node scripts/e2e.mjs <app binary> [msedgedriver]
+// Linux: needs `tauri-driver` in PATH; run it under xvfb-run.
+// Windows: needs the Edge driver of the installed WebView2 version.
 // With TERMALITH_TEST_SSH_HOST/_PORT/_USER/_PASSWORD it also saves an SSH
 // session, logs in, and reconnects with the saved password.
 // Screenshots go to $E2E_OUT (default: e2e-out).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 
 const [bin, nativeDriver] = process.argv.slice(2);
-if (!bin) throw new Error("usage: e2e.mjs <app binary> [native driver]");
+if (!bin) throw new Error("usage: e2e.mjs <app binary> [msedgedriver]");
 const windows = process.platform === "win32";
 const out = resolve(process.env.E2E_OUT ?? "e2e-out");
 mkdirSync(out, { recursive: true });
@@ -32,12 +33,12 @@ const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const ENTER = "\uE007";
 let session = "";
 
-async function wd(method, path, body) {
+async function wd(method, path, body, seconds = 60) {
   const r = await fetch(`${DRIVER}${path}`, {
     method,
     headers: { "content-type": "application/json" },
     body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(seconds * 1000),
   });
   const { value } = await r.json();
   if (value?.error) throw new Error(`${path}: ${value.error}: ${value.message}`);
@@ -77,6 +78,8 @@ const type = async (xpath, text) => {
 };
 const button = (text) => `//button[normalize-space()="${text}"]`;
 const labelled = (label) => `//button[@aria-label="${label}"]`;
+// With several shells installed its label goes on: "(right-click to choose…)".
+const LOCAL = '//nav//button[starts-with(@aria-label, "Local terminal")]';
 const field = (label) => `//dialog//label[starts-with(normalize-space(), "${label}")]//input`;
 const gone = (xpath) =>
   until(`${xpath} to go away`, async () => (await cmd("POST", "/elements", { using: "xpath", value: xpath })).length === 0);
@@ -148,12 +151,13 @@ function ink(png) {
 }
 
 async function start() {
-  const caps = await until("the app to start", () =>
-    wd("POST", "/session", {
-      capabilities: { alwaysMatch: { "tauri:options": { application: app } } },
-    }), 90);
+  await until("the driver", () => wd("GET", "/status", undefined, 5));
+  const alwaysMatch = windows
+    ? { browserName: "webview2", "ms:edgeOptions": { binary: app, webviewOptions: {} } }
+    : { "tauri:options": { application: app } };
+  const caps = await wd("POST", "/session", { capabilities: { alwaysMatch } }, 150);
   session = caps.sessionId;
-  await find(labelled("Local terminal"), 60);
+  await find(LOCAL, 60);
 }
 async function stop() {
   await wd("DELETE", `/session/${session}`);
@@ -170,15 +174,17 @@ async function step(name, run) {
 }
 
 const quote = (f) => (windows ? `"${f}"` : `'${f}'`);
-const driver = spawn("tauri-driver", nativeDriver ? ["--native-driver", nativeDriver] : [], { stdio: "inherit" });
+const driver = windows
+  ? spawn(nativeDriver, ["--port=4444", "--verbose", `--log-path=${join(out, "msedgedriver.log")}`], { stdio: "inherit" })
+  : spawn("tauri-driver", [], { stdio: "inherit" });
 driver.on("error", (e) => {
-  console.error(`tauri-driver: ${e.message}`);
+  console.error(`driver: ${e.message}`);
   process.exit(1);
 });
 let finished = false;
 driver.on("exit", (code) => {
   if (finished) return;
-  console.error(`tauri-driver ended (${code})`);
+  console.error(`driver ended (${code})`);
   process.exit(1);
 });
 
@@ -189,7 +195,7 @@ try {
   });
 
   await step("typing reaches a local shell", async () => {
-    await click(labelled("Local terminal"));
+    await click(LOCAL);
     await sleep(3000);
     const file = join(home, "typed.txt");
     const word = "It-Works_42";
@@ -285,6 +291,10 @@ try {
     await screenshot("failure").catch(() => {});
     const text = await js("return document.body.innerText").catch(() => "");
     console.error(`--- on screen:\n${String(text).slice(0, 3000)}`);
+  } else if (windows) {
+    // The app never answered the driver: which programs run?
+    const list = spawnSync("tasklist", ["/v", "/fo", "csv"], { encoding: "utf8" }).stdout ?? "";
+    console.error(list.split("\n").filter((l) => /termalith|webview2|msedge|werfault/i.test(l)).join("\n"));
   }
   process.exitCode = 1;
 } finally {

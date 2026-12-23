@@ -5,8 +5,6 @@
 //! Export files never contain passwords.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -154,7 +152,9 @@ impl SessionStore {
     }
 
     /// Replaces a source's sessions with the file's. Sessions keep their id
-    /// (matched by name), so saved passwords and favorites stay.
+    /// (matched by name), so favorites stay, and saved passwords as long as
+    /// they would go to the same place: whoever can change the file must not
+    /// be able to send a saved password to another server or in plain text.
     pub fn apply_shared(&self, id: &str, json: &str) -> Result<usize, AppError> {
         let (label, _) = self.source(id)?;
         let mut entries = parse_export(json)?;
@@ -191,7 +191,9 @@ impl SessionStore {
                         "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
                          key_path = ?7, folder = ?8, updated_at = ?9, jump_session_id = NULL, protocol = ?10,
                          domain = ?11, tags = ?12, forward_agent = ?13, x11_forward = ?14,
-                         startup_command = ?15, files_only = ?16, mosh = ?17, appearance = ?18, icon = ?19, s3 = ?20, legacy_ssh = ?21, telnet_login = ?22, implicit_tls = ?23
+                         startup_command = ?15, files_only = ?16, mosh = ?17, appearance = ?18, icon = ?19, s3 = ?20, legacy_ssh = ?21, telnet_login = ?22, implicit_tls = ?23,
+                         credential_ref = CASE WHEN protocol = ?10 AND host = ?3 COLLATE NOCASE
+                            AND port = ?4 AND auth_kind = ?6 THEN credential_ref END
                          WHERE id = ?1",
                         params![
                             sid, input.name.trim(), input.host.trim(), input.port, input.username,
@@ -293,20 +295,7 @@ fn read_location(location: &Location, user_agent: &str) -> Result<String, AppErr
         }
         Location::Https(url) => {
             check_url(url)?;
-            use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-            let tls = TlsConfig::builder()
-                .provider(TlsProvider::Rustls)
-                .root_certs(RootCerts::WebPki)
-                .unversioned_rustls_crypto_provider(Arc::new(
-                    rustls::crypto::aws_lc_rs::default_provider(),
-                ))
-                .build();
-            let agent = ureq::Agent::config_builder()
-                .tls_config(tls)
-                .timeout_global(Some(Duration::from_secs(15)))
-                .user_agent(user_agent)
-                .build()
-                .new_agent();
+            let agent = crate::updates::https_agent(user_agent);
             let net = |e: ureq::Error| AppError::Network(format!("could not read {url}: {e}"));
             let mut resp = agent.get(url).call().map_err(net)?;
             resp.body_mut()
@@ -376,6 +365,42 @@ mod tests {
         assert_eq!(store.list().unwrap().len(), 1);
         store.remove_shared_source(&src).unwrap();
         assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_saved_password_never_follows_to_another_server() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        let base = WEB.replace(r#"{"kind":"agent"}"#, r#"{"kind":"password"}"#);
+        let saved = |changed: &str| {
+            store.apply_shared(&src, &file(&base)).unwrap();
+            let id = store.list().unwrap()[0].id.clone();
+            let cred = credential_store::CredentialRef::generate().unwrap();
+            store.set_credential(&id, Some(&cred)).unwrap();
+            store.apply_shared(&src, &file(changed)).unwrap();
+            let after = store.list().unwrap();
+            assert_eq!((after.len(), &after[0].id), (1, &id));
+            after[0].credential.is_some()
+        };
+        // The same server: kept.
+        assert!(saved(&base));
+        assert!(saved(&base.replace("Prod", "Staging")));
+        // Another server or service, or without encryption: gone.
+        for (from, to) in [
+            ("10.0.0.5", "203.0.113.9"),
+            (r#""port":22"#, r#""port":2222"#),
+            (
+                r#""username""#,
+                r#""protocol":"telnet","telnetLogin":true,"username""#,
+            ),
+            (r#""username""#, r#""protocol":"ftp","username""#),
+        ] {
+            let changed = base.replace(from, to);
+            assert_ne!(changed, base);
+            assert!(!saved(&changed), "{to}");
+        }
     }
 
     #[test]

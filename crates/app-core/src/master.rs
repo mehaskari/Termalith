@@ -100,13 +100,15 @@ impl SessionStore {
         Ok(())
     }
 
-    /// Every saved secret: sessions' and the proxy's.
+    /// Every saved secret: sessions', shared credentials' (ADR-048) and the
+    /// proxy's.
     fn credential_refs(&self) -> Result<Vec<CredentialRef>, AppError> {
         let mut refs: Vec<CredentialRef> = self
             .list()?
             .into_iter()
             .filter_map(|s| s.credential)
             .collect();
+        refs.extend(self.shared_credential_refs()?);
         refs.extend(self.proxy_credential()?);
         Ok(refs)
     }
@@ -166,13 +168,25 @@ impl MasterPassword {
         check_new(&password)?;
         let cost = self.cost;
         let (key, wrapped) = blocking(move || Ok(DataKey::create(&password, cost)?)).await?;
-        self.vault.protect(key, &self.store.credential_refs()?)?;
-        self.store.set_master_key(Some(&wrapped))
+        // The wrapped key first: a secret sealed with a key that was not
+        // saved would be lost.
+        let refs = self.store.credential_refs()?;
+        self.store.set_master_key(Some(&wrapped))?;
+        let vault = Arc::clone(&self.vault);
+        blocking(move || Ok(vault.protect(key, &refs)?)).await
     }
 
     pub async fn unlock(&self, password: Zeroizing<String>) -> Result<(), AppError> {
         let key = self.open(password).await?;
         self.vault.unlock(key);
+        // Termalith 0.8 left the passwords of shared credentials unsealed
+        // when a master password was set; seal what is still plain. A
+        // failure here must not keep the user out.
+        let refs = self.store.shared_credential_refs()?;
+        if !refs.is_empty() {
+            let vault = Arc::clone(&self.vault);
+            let _ = blocking(move || Ok(vault.seal_plain(&refs)?)).await;
+        }
         Ok(())
     }
 
@@ -215,6 +229,11 @@ impl MasterPassword {
                 self.vault.delete(r)?;
                 self.store.set_credential(&session.id, None)?;
             }
+        }
+        // Shared credentials stay, without their passwords.
+        for r in self.store.shared_credential_refs()? {
+            self.vault.delete(&r)?;
+            self.store.mark_credential_password(&r, false)?;
         }
         if let Some(r) = self.store.proxy_credential()? {
             self.vault.delete(&r)?;
@@ -313,6 +332,72 @@ mod tests {
         assert!(!m.status().protected);
         assert!(m.store.master_key().unwrap().is_none());
         assert_eq!(os.get(&cred).unwrap().unwrap().as_slice(), b"proxy secret");
+    }
+
+    /// A shared credential (ADR-048) with `secret` saved.
+    fn shared(m: &MasterPassword, name: &str, secret: &[u8]) -> CredentialRef {
+        let (_, r) = m.store.create_credential(name, "netops").unwrap();
+        m.vault.put(&r, secret).unwrap();
+        m.store.mark_credential_password(&r, true).unwrap();
+        r
+    }
+
+    #[tokio::test]
+    async fn shared_credentials_are_sealed_and_survive_turning_it_off() {
+        let (m, os, _) = rig();
+        let master = random_password();
+        let (first, second) = (random_password(), random_password());
+        let before = shared(&m, "before", first.as_bytes());
+        m.enable(pw(&master)).await.unwrap();
+        assert!(credential_store::is_sealed(
+            &os.get(&before).unwrap().unwrap()
+        ));
+        let during = shared(&m, "during", second.as_bytes());
+        assert!(credential_store::is_sealed(
+            &os.get(&during).unwrap().unwrap()
+        ));
+        m.lock();
+        assert!(m.vault.get(&before).is_err(), "needs the master password");
+
+        m.disable(pw(&master)).await.unwrap();
+        assert_eq!(
+            os.get(&before).unwrap().unwrap().as_slice(),
+            first.as_bytes()
+        );
+        assert_eq!(
+            os.get(&during).unwrap().unwrap().as_slice(),
+            second.as_bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn unlocking_seals_what_an_older_version_left_plain() {
+        let (m, os, _) = rig();
+        let master = random_password();
+        m.enable(pw(&master)).await.unwrap();
+        let secret = random_password();
+        let r = shared(&m, "left plain", secret.as_bytes());
+        os.put(&r, secret.as_bytes()).unwrap();
+        m.lock();
+        m.unlock(pw(&master)).await.unwrap();
+        assert!(credential_store::is_sealed(&os.get(&r).unwrap().unwrap()));
+        assert_eq!(
+            m.vault.get(&r).unwrap().unwrap().as_slice(),
+            secret.as_bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_keeps_shared_credentials_without_their_passwords() {
+        let (m, os, _) = rig();
+        m.enable(pw(&random_password())).await.unwrap();
+        let r = shared(&m, "switches", random_password().as_bytes());
+        m.lock();
+        m.reset().unwrap();
+        assert!(os.get(&r).unwrap().is_none());
+        let list = m.store.list_credentials().unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].has_password);
     }
 
     #[tokio::test]

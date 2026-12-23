@@ -27,7 +27,7 @@ tokio = { version = "1.54", features = ["io-util", "process", "rt", "time"] }
 zeroize = "1.9"
 
 [features]
-# Experimental embedded RDP viewer (ADR-030); off by default.
+# Embedded RDP and VNC viewers (ADR-030, ADR-035); app-core turns this on.
 embedded = ["dep:ironrdp-connector", "dep:ironrdp-graphics", "dep:ironrdp-pdu", "dep:ironrdp-session", "dep:ironrdp-blocking", "dep:ironrdp-input", "dep:ironrdp-dvc", "dep:ironrdp-displaycontrol", "dep:ironrdp-cliprdr", "dep:ironrdp-egfx", "dep:vnc-rs", "tokio/net", "tokio/macros"]
 
 [dev-dependencies]

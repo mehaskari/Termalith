@@ -948,11 +948,12 @@ impl SessionStore {
         Ok(())
     }
 
-    /// Saves the user name typed when connecting (an SSH session saved
-    /// without one, after a successful login).
+    /// Saves the user name typed when connecting (after a successful
+    /// login). The session logs in on its own from then on: a shared
+    /// credential would bring its user name back.
     pub fn set_username(&self, id: &SessionId, username: &str) -> Result<(), AppError> {
         let n = self.conn().execute(
-            "UPDATE sessions SET username = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE sessions SET username = ?2, credential_id = NULL, updated_at = ?3 WHERE id = ?1",
             params![id.as_str(), username, now()],
         )?;
         if n == 0 {

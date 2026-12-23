@@ -10,6 +10,8 @@ export interface UserNameQuestion {
   initial?: string;
   /** "Connect as…" (another user) instead of a session without a user name. */
   connectAs?: boolean;
+  /** What the session logs in with now, if saving another name replaces it. */
+  saved?: "credential" | "password";
 }
 
 export interface UserNameAnswer {
@@ -23,6 +25,19 @@ export function validUserName(name: string): boolean {
   return n.length > 0 && n.length <= 128 && !/\s/.test(n) && !/^[-/]/.test(n);
 }
 
+/** What happens to the saved login when connecting as `username`. */
+export function connectAsHint(q: UserNameQuestion, username: string, remember: boolean): string | null {
+  if (!q.connectAs) return null;
+  if (!remember) return "For this connection only; the session's saved password is not used.";
+  if (q.saved === "credential") {
+    return "The session then stops using its shared credential. The credential itself does not change.";
+  }
+  if (q.saved === "password" && username.trim() !== q.initial) {
+    return "The password saved for the old user name is removed.";
+  }
+  return null;
+}
+
 export function UserNameDialog({
   question,
   onAnswer,
@@ -33,6 +48,7 @@ export function UserNameDialog({
   const [username, setUsername] = useState(question.initial ?? "");
   const [remember, setRemember] = useState(false);
   const ok = validUserName(username);
+  const hint = connectAsHint(question, username, question.canRemember && remember);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -75,9 +91,7 @@ export function UserNameDialog({
             Save as this session&apos;s user name
           </label>
         )}
-        {question.connectAs && !remember && (
-          <p className="hint">For this connection only; the session&apos;s saved password is not used.</p>
-        )}
+        {hint && <p className="hint">{hint}</p>}
       </form>
     </Dialog>
   );

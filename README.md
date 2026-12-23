@@ -27,8 +27,8 @@ tools in one window.
 - **Careful with your keys.** Passwords only in the system keychain
   (optionally sealed with a master password), strict host keys, pinned RDP
   and FTPS certificates, no telemetry.
-- **Easy to switch to.** Imports MobaXterm `.mxtsessions` exports and
-  `~/.ssh/config`.
+- **Easy to switch to.** Imports MobaXterm `.mxtsessions` exports, PuTTY
+  sessions, FileZilla sites and `~/.ssh/config`.
 
 ## Download
 
@@ -76,10 +76,19 @@ or `user@host` to connect; recent and favorite sessions; a light on every
 tab and session shows connected, connecting or dropped; dark and light
 themes with a color per connection type.
 
+**Sessions** — folders, favorites, tags, search and icons, sorted by name
+or by hand; select several sessions to edit, open or delete them at once;
+shared credentials: change a password once for every device that uses it;
+*Connect as…* another user, or leave the user name empty to be asked;
+session files shared with a team; export of all sessions or one folder;
+import from MobaXterm, PuTTY, FileZilla and `~/.ssh/config`.
+[Guide](https://mehaskari.github.io/Termalith/guide/sessions/)
+
 **Terminals** — local shells (zsh, bash, fish, PowerShell, cmd, Git Bash,
 WSL) in tabs and up to 2×2 split panes; broadcast typing to several
 terminals, or to a whole folder of sessions opened side by side; move a
-tab to its own window; snippets with `{{variables}}`; macros; session
+tab to its own window; reconnect from the tab menu; right-click menu;
+snippets with `{{variables}}`; macros; session
 logs; find; keyword colors; color schemes and per-session fonts and
 colors; command palette (type `ssh me@host` to connect without saving);
 on Windows, Unix commands (`ls`, `grep`…) in PowerShell and cmd from the
@@ -89,14 +98,17 @@ bundled Microsoft Coreutils.
 **SSH** — password, private key, ssh-agent and one-time codes; strict host
 keys; jump hosts; SOCKS5/HTTP proxy; tunnels (`-L`, `-R`, `-D`); X11 and
 agent forwarding (opt-in; on Windows the built-in yserver, or an installed
-VcXsrv or Xming, is started for you); automatic reconnect; Mosh; SSH key manager; old switches and
+VcXsrv or Xming, is started for you); automatic reconnect; keepalive and
+proxy use per session; Mosh; SSH key manager; old switches and
 routers (SHA-1 key exchange, CBC) after you allow it; optional server
 monitor (CPU, memory, disk, network).
 [Guide](https://mehaskari.github.io/Termalith/guide/ssh/)
 
 **Files** — SFTP panel next to the terminal or as its own tab; FTP and FTPS,
-explicit or implicit (certificate pinned); S3 and S3-compatible object storage (MinIO, R2, B2); drag-and-drop upload of files and folders; transfer
-queue with retry; edit remote files with conflict detection; side-by-side
+explicit or implicit (certificate pinned); S3 and S3-compatible object
+storage (MinIO, R2, B2); drag-and-drop upload of files and folders; transfer
+queue with pause, resume and retry, as many at once as you set; permissions
+(chmod); edit remote files with conflict detection; side-by-side
 compare; the panel can follow the terminal's folder; browse as root
 through `sudo`.
 [Guide](https://mehaskari.github.io/Termalith/guide/files/)
@@ -106,14 +118,12 @@ Retina, text clipboard both ways) or in your installed client, optionally
 through an SSH tunnel; RDP certificates checked like SSH host keys.
 [Guide](https://mehaskari.github.io/Termalith/guide/remote-desktop/)
 
-**And** — serial consoles, Telnet with automatic login (through a jump host
-if you like), ping,
-traceroute, port check and scan, LAN scan, bandwidth test (iperf3), DNS
-lookup, subnet calculator, Wake-on-LAN, built-in TFTP, HTTP and FTP file
-servers; folders, favorites, tags, search and session icons; session files
-shared with a team; import from MobaXterm, PuTTY, FileZilla and
-`~/.ssh/config`; master password with lock when idle; portable mode on a
-USB stick; a diagnostic report with secrets removed for bug reports;
+**And** — serial consoles, opened once or saved as sessions; Telnet with
+automatic login (through a jump host if you like); this computer's
+addresses, ping, traceroute, port check and scan, LAN scan, bandwidth test
+(iperf3), DNS lookup, subnet calculator, Wake-on-LAN, built-in TFTP, HTTP
+and FTP file servers; master password with lock when idle; portable mode on
+a USB stick; a diagnostic report with secrets removed for bug reports;
 keyboard navigation and screen-reader labels.
 [All topics](https://mehaskari.github.io/Termalith/guide/)
 
@@ -129,13 +139,16 @@ keyboard navigation and screen-reader labels.
 </table>
 
 **Not yet:** code-signed installers, installing updates by itself (it tells
-you when one is out), sound and file clipboard in embedded RDP. Coming from
+you when one is out), sound and file clipboard in embedded RDP. Most daily
+use so far is on macOS; Windows and Linux are tested in CI and against real
+servers, so reports from there are especially welcome. Coming from
 MobaXterm? See [what maps where](https://mehaskari.github.io/Termalith/guide/mobaxterm/).
 
 ## Privacy and security
 
-Termalith connects only to the hosts you choose. No telemetry, no account,
-no automatic downloads; crash reports stay on your computer until you
+Termalith connects only to the hosts you choose, plus one request to GitHub
+at startup that asks for the newest version (Settings turns it off). No
+telemetry, no account, no automatic downloads; crash reports stay on your computer until you
 decide to share one. The interface cannot run commands on your computer,
 secrets never appear in logs or on command lines, tunnels listen on
 loopback by default, and agent and X11 forwarding are opt-in. Details:
@@ -170,8 +183,7 @@ Bug reports, ideas and pull requests are welcome in
 [Issues](https://github.com/mehaskari/Termalith/issues). Pull requests run
 the full CI (formatting, Clippy, tests on six platforms, real-server tests,
 license and advisory checks, CodeQL) and must keep the user guide and
-changelog current; see
-[Keeping the documentation current](https://mehaskari.github.io/Termalith/releasing/#keeping-the-documentation-current).
+changelog current. Setup, checks and rules: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

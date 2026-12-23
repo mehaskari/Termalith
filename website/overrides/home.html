@@ -25,7 +25,7 @@
 {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
 {"@type":"Question","name":"Is Termalith free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Termalith is open source under the MIT license and free for personal and commercial use. There is no paid edition, no account and no telemetry."}},
 {"@type":"Question","name":"Which systems does Termalith run on?","acceptedAnswer":{"@type":"Answer","text":"macOS 11 or newer (Apple Silicon and Intel), Windows 10/11 (x64 and ARM64) and Linux (x64 and ARM64, AppImage and deb), with the same features on all of them."}},
-{"@type":"Question","name":"Can I move my sessions from MobaXterm or OpenSSH?","acceptedAnswer":{"@type":"Answer","text":"Yes. Termalith imports MobaXterm .mxtsessions exports with their folders and hosts from ~/.ssh/config."}},
+{"@type":"Question","name":"Can I move my sessions from MobaXterm or OpenSSH?","acceptedAnswer":{"@type":"Answer","text":"Yes. Termalith imports MobaXterm .mxtsessions exports with their folders, PuTTY sessions, FileZilla sites and hosts from ~/.ssh/config."}},
 {"@type":"Question","name":"Where are my passwords stored?","acceptedAnswer":{"@type":"Answer","text":"In the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux), saved only after a login worked, optionally sealed with a master password."}}
 ]}
 </script>
@@ -489,7 +489,7 @@
       <div>
         <span class="eyebrow">Free &amp; open source · macOS · Windows · Linux</span>
         <h1>One workspace.<br><em>Every connection.</em></h1>
-        <p class="lede">Termalith keeps your servers, network gear and remote desktops in one window: SSH and Mosh terminals, SFTP, FTP and FTPS, RDP and VNC in a tab, tunnels, serial and Telnet consoles and network tools — free for any use, the same on every system, with your passwords in the system keychain and host keys checked every time.</p>
+        <p class="lede">Termalith keeps your servers, network gear and remote desktops in one window: SSH and Mosh terminals, SFTP, FTP, FTPS and S3, RDP and VNC in a tab, tunnels, serial and Telnet consoles and network tools — free for any use, the same on every system, with your passwords in the system keychain and host keys checked every time.</p>
 
         <div class="install-pill">
           <span class="prompt">↓</span>
@@ -567,8 +567,8 @@
             <li>Type into a whole folder of servers at once, side by side</li>
             <li>Snippets with <code>&#123;&#123;variables&#125;&#125;</code>; macros you can edit, that wait for the prompt</li>
             <li>Session logs, your own keyword colors, per-session look</li>
-            <li>Command palette <code>⌘K</code>: type <code>ssh me@host</code> to connect</li>
-            <li>Icons for sessions and folders, shared team session files</li>
+            <li>Command palette (<code>⌘K</code>, <code>Ctrl+Shift+K</code>): type <code>ssh me@host</code> to connect</li>
+            <li>Select many sessions and edit them at once; your own order, icons, shared team files</li>
             <li>On Windows: Unix commands (<code>ls</code>, <code>grep</code>…) in PowerShell and cmd</li>
           </ul>
         </div>
@@ -576,10 +576,11 @@
           <span class="g-tag">SSH</span>
           <h3>Connect safely, stay connected</h3>
           <ul>
-            <li>Password, keys, agent, one-time codes</li>
+            <li>Password, keys, agent, one-time codes; <i>Connect as…</i> another user</li>
+            <li>Shared credentials: change a password once for every device that uses it</li>
             <li>Strict host keys, keychain secrets, optional idle lock</li>
             <li>Old switches and routers: asks before using old algorithms</li>
-            <li>Jump hosts, SOCKS/HTTP proxy</li>
+            <li>Jump hosts, SOCKS/HTTP proxy, keepalive, per session if needed</li>
             <li>Tunnels <code>-L</code> <code>-R</code> <code>-D</code>, Mosh</li>
             <li>X11 (built-in X server on Windows) &amp; agent forwarding, server monitor (Linux, macOS, FreeBSD)</li>
           </ul>
@@ -591,7 +592,7 @@
             <li>SFTP panel or file-browser tab</li>
             <li>FTP, FTPS explicit or implicit (pinned certificate) and S3 buckets</li>
             <li>Browse as root through sudo</li>
-            <li>Drag and drop, queue with retry</li>
+            <li>Drag and drop; queue with pause, resume and retry</li>
             <li>Files follow the terminal's folder</li>
             <li>Edit remote files with conflict check</li>
             <li>SSH key manager</li>
@@ -602,7 +603,7 @@
           <h3>Desktops, devices, diagnostics</h3>
           <ul>
             <li>RDP and VNC in a tab, or your own client</li>
-            <li>Serial consoles and Telnet with automatic login</li>
+            <li>Serial consoles saved like any session, Telnet with automatic login</li>
             <li>Ping, traceroute, port scan, LAN scan, DNS</li>
             <li>Bandwidth test (iperf3), subnet calculator, Wake-on-LAN</li>
             <li>Built-in TFTP, HTTP and FTP file servers</li>
@@ -716,7 +717,7 @@ corepack pnpm dev</div>
           <div class="platform-card">
             <h3>Then connect</h3>
             <ol class="steps">
-              <li>Click <b>+</b> to save a server, or <b>Quick connect</b></li>
+              <li>Click <b>+</b> to save a server, or type <code>user@host</code> on Home</li>
               <li>Confirm the server's host key once</li>
               <li>Open <b>Files</b> or <b>Tunnels</b> on the tab</li>
             </ol>
@@ -724,7 +725,7 @@ corepack pnpm dev</div>
           </div>
           <div class="platform-card">
             <h3>Coming from MobaXterm?</h3>
-            <p>Export your sessions there and paste the <code>.mxtsessions</code> file into <b>Import…</b> — folders come along. <a href="guide/mobaxterm/">Switching guide →</a></p>
+            <p>Export your sessions there and paste the <code>.mxtsessions</code> file into <b>Import → Import sessions…</b> — folders come along. <a href="guide/mobaxterm/">Switching guide →</a></p>
           </div>
         </div>
       </div>
@@ -742,10 +743,10 @@ corepack pnpm dev</div>
       <div class="why">
         <div class="why-card"><h3>Is it really free?</h3><p>Yes: MIT licensed, free for personal and commercial use, no paid tier.</p></div>
         <div class="why-card"><h3>Which systems?</h3><p>macOS 11+ (Apple Silicon, Intel), Windows 10/11 (x64, ARM64), Linux (x64, ARM64; AppImage and deb).</p></div>
-        <div class="why-card"><h3>Is it a MobaXterm alternative?</h3><p>For daily SSH, files, RDP/VNC, tunnels, broadcast typing and file servers, yes, on all three systems; it imports MobaXterm sessions. On Windows it starts an installed VcXsrv or Xming for X11; it does not ship its own X server or Unix tools yet.</p></div>
+        <div class="why-card"><h3>Is it a MobaXterm alternative?</h3><p>For daily SSH, files, RDP/VNC, tunnels, broadcast typing and file servers, yes, on all three systems; it imports MobaXterm sessions. The Windows installers include an X server (yserver; needs Windows 11 and Vulkan 1.3, else an installed VcXsrv or Xming is used) and Unix commands (Microsoft Coreutils). <a href="guide/mobaxterm/">What maps where →</a></p></div>
         <div class="why-card"><h3>Where do passwords go?</h3><p>Into the system keychain, only after a login worked, optionally sealed with a master password. Never into exports or logs.</p></div>
         <div class="why-card"><h3>Why the security warning?</h3><p>The installers are not code-signed with a paid certificate yet. Check the download against <code>SHA256SUMS.txt</code>, or build from source.</p></div>
-        <div class="why-card"><h3>How can I help?</h3><p>Star the project, report problems and ideas in <a href="https://github.com/mehaskari/Termalith/issues" target="_blank" rel="noopener">Issues</a>, or send a pull request.</p></div>
+        <div class="why-card"><h3>How can I help?</h3><p>Star the project, report problems and ideas in <a href="https://github.com/mehaskari/Termalith/issues" target="_blank" rel="noopener">Issues</a>, or send a pull request (<a href="https://github.com/mehaskari/Termalith/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">how</a>).</p></div>
       </div>
     </div>
   </section>

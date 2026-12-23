@@ -5,8 +5,8 @@ description: RDP and VNC in Termalith — inside a tab (IronRDP and vnc-rs) or i
 # Remote desktop
 
 RDP and VNC sessions open either **inside Termalith**, in a tab, or in the
-**client installed on your computer**. Switch with [Settings](settings.md)
-→ *Show RDP and VNC sessions inside Termalith*.
+**client installed on your computer**. Switch with
+[Settings](settings.md#connections) → *Show RDP and VNC inside Termalith*.
 
 ## Inside Termalith (experimental)
 
@@ -28,7 +28,10 @@ With the setting on, RDP and VNC desktops open in a tab on every system:
   the desktop gets focus. For VNC, text is limited to Latin-1, as the
   protocol defines.
 - The password can be saved in the system keychain after a successful
-  login.
+  login, or come from a [shared credential](sessions.md#shared-credentials).
+- Windows logins use a user name and password (NLA). Kerberos-only servers
+  and connection brokers that redirect to another server do not work inside
+  Termalith; use your own client for them.
 - VNC logins: no password, or a VNC password. Servers that offer only
   their own account login cannot be used inside Termalith yet: in RealVNC
   Server set *Options → Security → Authentication* to **VNC password**; on
@@ -45,10 +48,11 @@ With the setting on, RDP and VNC desktops open in a tab on every system:
 | Windows | Remote Desktop Connection (built in) | TigerVNC or RealVNC Viewer |
 | Linux | FreeRDP (`xfreerdp`) | TigerVNC (`vncviewer`) |
 
-The session dialog shows which client will be used. If none is installed,
+The session dialog shows which client is installed. If none is,
 the session opens inside Termalith instead, with a notice.
 Passwords are never passed on a command line; the client asks for them
-(FreeRDP on Linux receives it on standard input).
+(FreeRDP on Linux receives it on standard input). Passwords saved in
+Termalith are used only for desktops inside Termalith.
 
 ## Through an SSH server
 

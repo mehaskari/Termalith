@@ -890,6 +890,53 @@ async fn sftp_upload_keeps_permissions() {
     );
 }
 
+/// The temporary file next to a private one must be private from the start,
+/// not only once the upload is complete: other users of the server could
+/// read the new content meanwhile.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_replacing_a_private_file_never_exposes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = sshd_or_skip!(SshdConfig::default());
+    let sess = connect_trusted(&s).await;
+    let sftp = sess.sftp().await.unwrap();
+    let local_dir = tempfile::tempdir().unwrap();
+    let local = local_dir.path().join("secrets.env");
+    std::fs::write(&local, vec![b'x'; 300_000]).unwrap();
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(s.path("secrets.env"), b"old").unwrap();
+    std::fs::set_permissions(
+        s.path("secrets.env"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+
+    let dir = s.dir.path().to_path_buf();
+    let mut seen = Vec::new();
+    let overwrite = TransferOptions {
+        overwrite: true,
+        ..Default::default()
+    };
+    sftp.upload(
+        &local,
+        &s.remote("secrets.env"),
+        overwrite,
+        &CancellationToken::new(),
+        |_| {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                if e.file_name().to_string_lossy().contains("termalith-part") {
+                    seen.push(e.metadata().unwrap().permissions().mode() & 0o777);
+                }
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!seen.is_empty(), "the temporary file was seen");
+    assert!(seen.iter().all(|m| *m == 0o600), "{seen:?}");
+    sess.disconnect().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sftp_refuses_to_overwrite_unless_asked() {
     let s = sshd_or_skip!(SshdConfig::default());

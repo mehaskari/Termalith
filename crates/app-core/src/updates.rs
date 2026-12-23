@@ -71,20 +71,26 @@ pub fn newest_release(current: &str, releases_json: &str) -> Result<UpdateInfo, 
     })
 }
 
-/// Asks GitHub for the releases list (blocking; run off the UI thread).
-pub fn check_for_updates(current: &str) -> Result<UpdateInfo, AppError> {
+/// A web client that never leaves HTTPS, not even when a server redirects.
+pub(crate) fn https_agent(user_agent: &str) -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::WebPki)
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .build();
-    let agent = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
         .tls_config(tls)
+        .https_only(true)
         .timeout_global(Some(Duration::from_secs(15)))
-        .user_agent(format!("Termalith/{current}"))
+        .user_agent(user_agent)
         .build()
-        .new_agent();
+        .new_agent()
+}
+
+/// Asks GitHub for the releases list (blocking; run off the UI thread).
+pub fn check_for_updates(current: &str) -> Result<UpdateInfo, AppError> {
+    let agent = https_agent(&format!("Termalith/{current}"));
     let net = |e: ureq::Error| AppError::Network(format!("could not reach GitHub: {e}"));
     let mut resp = agent
         .get(RELEASES_URL)
@@ -111,6 +117,12 @@ mod tests {
         {"tag_name": "nightly", "html_url": "https://github.com/x/y/releases/tag/nightly", "draft": false, "prerelease": true},
         {"tag_name": "v9.0.0", "html_url": "https://evil.example/v9", "draft": false, "prerelease": false}
     ]"#;
+
+    #[test]
+    fn plain_http_is_refused_before_connecting() {
+        let r = https_agent("test").get("http://127.0.0.1:9/").call();
+        assert!(matches!(r, Err(ureq::Error::RequireHttpsOnly(_))), "{r:?}");
+    }
 
     #[test]
     fn newest_published_release_wins_and_drafts_are_ignored() {

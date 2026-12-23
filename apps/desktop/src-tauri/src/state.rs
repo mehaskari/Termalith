@@ -69,6 +69,18 @@ fn agent_socket() -> Option<PathBuf> {
     }
 }
 
+/// Takes a folder away from the computer's other users (best effort).
+/// Windows already keeps the app data folder private.
+fn only_for_me(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 impl AppState {
     pub fn init(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
         // Portable: everything in the folder next to the app (ADR-033).
@@ -78,6 +90,10 @@ impl AppState {
             None => app.path().app_data_dir()?,
         };
         std::fs::create_dir_all(&data_dir)?;
+        if portable.is_none() {
+            // Hosts, user names and macros are nobody else's business.
+            only_for_me(&data_dir);
+        }
 
         let sessions = Arc::new(SessionStore::open(&data_dir.join("termalith.db"))?);
         let sessions_for_master = Arc::clone(&sessions);
@@ -207,5 +223,21 @@ impl AppState {
                 cost: KdfCost::DEFAULT,
             }),
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_data_folder_is_private() {
+        let dir = std::env::temp_dir().join(format!("termalith-data-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::only_for_me(&dir);
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

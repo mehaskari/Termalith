@@ -302,10 +302,9 @@ pub async fn read_certificate(host: &str, port: u16, implicit: bool) -> Result<[
             .map(|_| ())
     } else {
         let ftp = plain_connection(host, port).await?;
-        ftp.into_secure(tls_connector(Arc::clone(&reader))?, host)
+        timed(ftp.into_secure(tls_connector(Arc::clone(&reader))?, host))
             .await
             .map(|_| ())
-            .map_err(FtpError::from)
     };
     let seen = *reader.seen.lock().unwrap_or_else(|e| e.into_inner());
     match (seen, result) {
@@ -745,6 +744,29 @@ impl FtpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that agrees to TLS and then says nothing.
+    #[tokio::test]
+    async fn reading_a_certificate_gives_up_on_a_silent_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            s.write_all(b"220 ready\r\n").await.unwrap();
+            // AUTH TLS, then the client's hello.
+            let _ = s.read(&mut buf).await;
+            s.write_all(b"234 go ahead\r\n").await.unwrap();
+            let _ = s.read(&mut buf).await;
+            // From here on only time can pass.
+            tokio::time::pause();
+            std::future::pending::<()>().await;
+        });
+        let r = tokio::time::timeout(IO_TIMEOUT * 10, read_certificate("127.0.0.1", port, false))
+            .await
+            .expect("gives up by itself");
+        assert!(matches!(r, Err(FtpError::Timeout)), "{r:?}");
+    }
 
     #[test]
     fn line_breaks_in_paths_are_refused() {

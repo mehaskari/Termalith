@@ -173,7 +173,7 @@ pub fn open(cfg: &SerialConfig) -> Result<(SerialReader, SerialWriter), SerialEr
         })
         .timeout(READ_TIMEOUT)
         .open()
-        .map_err(|e| map_open_error(path, e))?;
+        .map_err(|e| map_open_error(path, e, listed(path)))?;
     let writer = port
         .try_clone()
         .map_err(|e| SerialError::Other(e.to_string()))?;
@@ -268,7 +268,18 @@ impl<P: Waiting> Read for PollingReader<P> {
     }
 }
 
-fn map_open_error(path: &str, e: serialport::Error) -> SerialError {
+/// Whether the system lists the port (used only on Windows).
+fn listed(path: &str) -> bool {
+    cfg!(windows)
+        && serialport::available_ports()
+            .unwrap_or_default()
+            .iter()
+            .any(|p| p.port_name.eq_ignore_ascii_case(path))
+}
+
+/// `listed`: the port exists. Windows reports a port that another program
+/// uses like a missing one, with a message in the system's language.
+fn map_open_error(path: &str, e: serialport::Error, listed: bool) -> SerialError {
     let msg = e.to_string().to_lowercase();
     let io_kind = match e.kind() {
         serialport::ErrorKind::Io(k) => Some(k),
@@ -277,6 +288,7 @@ fn map_open_error(path: &str, e: serialport::Error) -> SerialError {
     if io_kind == Some(std::io::ErrorKind::PermissionDenied)
         || msg.contains("permission denied")
         || msg.contains("access is denied")
+        || (listed && matches!(e.kind(), serialport::ErrorKind::NoDevice))
     {
         let hint = if cfg!(target_os = "linux") {
             " (add your user to the 'dialout' group, then log out and back in)"
@@ -301,6 +313,20 @@ fn map_open_error(path: &str, e: serialport::Error) -> SerialError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_in_use_is_not_reported_as_missing() {
+        // What the serialport crate makes of "access denied" on a German Windows.
+        let e = || serialport::Error::new(serialport::ErrorKind::NoDevice, "Zugriff verweigert");
+        assert!(matches!(
+            map_open_error("COM3", e(), true),
+            SerialError::PermissionDenied { .. }
+        ));
+        assert!(matches!(
+            map_open_error("COM3", e(), false),
+            SerialError::NotFound { .. }
+        ));
+    }
 
     #[test]
     fn validation_and_summary() {

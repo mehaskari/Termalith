@@ -451,6 +451,23 @@ pub fn export_sessions_in(store: &SessionStore, folder: Option<&str>) -> Result<
             .find(|s| &s.id == id)
             .map(|s| s.input.name.clone())
     };
+    // S3 and Telnet logins are not valid without a user name. If theirs
+    // comes from a shared credential, it is written out (ADR-048: nothing
+    // else about credentials is).
+    let users: std::collections::HashMap<_, _> = store
+        .list_credentials()?
+        .into_iter()
+        .map(|c| (c.id, c.username))
+        .collect();
+    let user_of = |s: &crate::SessionRecord| {
+        let needed = s.input.protocol == crate::SessionProtocol::S3 || s.input.telnet_login;
+        match &s.input.credential_id {
+            Some(id) if needed && s.input.username.trim().is_empty() => {
+                users.get(id).cloned().unwrap_or_default()
+            }
+            _ => s.input.username.clone(),
+        }
+    };
     let file = ExportFile {
         format: EXPORT_FORMAT.into(),
         version: EXPORT_VERSION,
@@ -460,7 +477,7 @@ pub fn export_sessions_in(store: &SessionStore, folder: Option<&str>) -> Result<
                 name: s.input.name.clone(),
                 host: s.input.host.clone(),
                 port: s.input.port,
-                username: s.input.username.clone(),
+                username: user_of(s),
                 auth: s.input.auth.clone(),
                 folder: s.input.folder.clone(),
                 favorite: s.favorite,
@@ -532,26 +549,34 @@ pub fn import_sessions(store: &SessionStore, json: &str) -> Result<ImportReport,
     if file.sessions.len() > MAX_IMPORT_SESSIONS {
         return Err(AppError::invalid("import", "too many sessions"));
     }
+    // Exports of 0.8 left the access key out if it came from a shared
+    // credential: such an entry is skipped, not the whole file refused.
+    let no_key =
+        |s: &ExportedSession| s.protocol == crate::SessionProtocol::S3 && s.username.is_empty();
     // Validate everything first so a bad entry doesn't leave a half import.
-    for s in &file.sessions {
+    for s in file.sessions.iter().filter(|s| !no_key(s)) {
         to_input(s)
             .validate()
             .map_err(|e| AppError::invalid("import", format!("{}: {e}", s.name)))?;
     }
-    let existing: Vec<String> = store
+    // The same name in another folder is another session.
+    let place = |folder: Option<&str>, name: &str| {
+        let folder = folder.unwrap_or("").trim_matches('/').to_lowercase();
+        (folder, name.to_lowercase())
+    };
+    let mut taken: std::collections::HashSet<_> = store
         .list()?
-        .into_iter()
-        .map(|s| s.input.name.to_lowercase())
+        .iter()
+        .map(|s| place(s.input.folder.as_deref(), &s.input.name))
         .collect();
     let mut report = ImportReport::default();
     let mut created = Vec::new();
     for s in &file.sessions {
-        if existing.contains(&s.name.to_lowercase())
-            || report
-                .created
-                .iter()
-                .any(|c| c.eq_ignore_ascii_case(&s.name))
-        {
+        if no_key(s) {
+            report.skipped.push(format!("{} (no access key)", s.name));
+            continue;
+        }
+        if !taken.insert(place(s.folder.as_deref(), &s.name)) {
             report.skipped.push(s.name.clone());
             continue;
         }
@@ -565,8 +590,18 @@ pub fn import_sessions(store: &SessionStore, json: &str) -> Result<ImportReport,
     let all = store.list()?;
     for (rec, s) in created {
         let Some(jump) = &s.jump_via else { continue };
-        match all.iter().find(|x| x.input.name.eq_ignore_ascii_case(jump)) {
-            Some(j) if j.id != rec.id => {
+        // Jump hosts are named without their folder: one in the session's
+        // own folder is the likeliest.
+        let named = |x: &&crate::SessionRecord| {
+            x.id != rec.id && x.input.name.to_lowercase() == jump.to_lowercase()
+        };
+        let found = all
+            .iter()
+            .filter(named)
+            .find(|x| x.input.folder == rec.input.folder)
+            .or_else(|| all.iter().find(named));
+        match found {
+            Some(j) => {
                 let mut input = rec.input.clone();
                 input.jump_via = Some(j.id.clone());
                 store.update(&rec.id, &input)?;
@@ -601,7 +636,8 @@ fn to_input(s: &ExportedSession) -> SessionInput {
         icon: s.icon.clone().filter(|i| i.validate().is_ok()),
         s3: s.s3.clone(),
         legacy_ssh: s.legacy_ssh,
-        telnet_login: s.telnet_login,
+        // Needs a user name, which a shared credential may have supplied.
+        telnet_login: s.telnet_login && !s.username.trim().is_empty(),
         implicit_tls: s.implicit_tls,
         // Credentials are not exported (ADR-048).
         credential_id: None,
@@ -779,6 +815,67 @@ mod tests {
             keepalive_seconds: None,
             direct: false,
         }
+    }
+
+    #[test]
+    fn import_keeps_sessions_with_the_same_name_in_other_folders() {
+        let src = SessionStore::open_in_memory().unwrap();
+        for folder in ["Paris", "Berlin"] {
+            let mut gw = input("gateway");
+            gw.folder = Some(folder.into());
+            let gw = src.create(&gw).unwrap();
+            let mut sw = input("switch");
+            sw.folder = Some(folder.into());
+            sw.jump_via = Some(gw.id);
+            src.create(&sw).unwrap();
+        }
+        let json = export_sessions(&src).unwrap();
+        let dst = SessionStore::open_in_memory().unwrap();
+        let report = import_sessions(&dst, &json).unwrap();
+        assert_eq!((report.created.len(), report.skipped.len()), (4, 0));
+        let all = dst.list().unwrap();
+        for s in all.iter().filter(|s| s.input.name == "switch") {
+            let jump = s.input.jump_via.as_ref().unwrap();
+            let jump = all.iter().find(|x| &x.id == jump).unwrap();
+            assert_eq!(jump.input.folder, s.input.folder, "its own gateway");
+        }
+        // Once more: everything is there already.
+        let again = import_sessions(&dst, &json).unwrap();
+        assert_eq!((again.created.len(), again.skipped.len()), (0, 4));
+    }
+
+    #[test]
+    fn sessions_with_a_shared_login_can_be_exported_and_imported() {
+        let src = SessionStore::open_in_memory().unwrap();
+        let (cred, _) = src.create_credential("bucket keys", "ACCESSKEYID").unwrap();
+        let mut s3 = input("backups");
+        s3.protocol = crate::SessionProtocol::S3;
+        s3.s3 = Some(serde_json::from_value(serde_json::json!({ "bucket": "backups" })).unwrap());
+        let mut telnet = input("old switch");
+        telnet.protocol = crate::SessionProtocol::Telnet;
+        telnet.telnet_login = true;
+        for mut s in [s3, telnet] {
+            s.username = String::new();
+            s.credential_id = Some(cred.clone());
+            src.create(&s).unwrap();
+        }
+        let json = export_sessions(&src).unwrap();
+        assert!(!json.contains("bucket keys") && !json.contains(cred.as_str()));
+        let dst = SessionStore::open_in_memory().unwrap();
+        assert_eq!(import_sessions(&dst, &json).unwrap().created.len(), 2);
+        assert!(
+            dst.list()
+                .unwrap()
+                .iter()
+                .all(|s| s.input.username == "ACCESSKEYID" && s.input.credential_id.is_none())
+        );
+
+        // A file written by 0.8.0: only the entry without a key is left out.
+        let old = json.replace("ACCESSKEYID", "");
+        let dst = SessionStore::open_in_memory().unwrap();
+        let report = import_sessions(&dst, &old).unwrap();
+        assert_eq!(report.created, ["old switch"]);
+        assert_eq!(report.skipped, ["backups (no access key)"]);
     }
 
     #[test]

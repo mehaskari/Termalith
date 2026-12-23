@@ -102,12 +102,7 @@ pub async fn session_update(
     input: SessionInput,
 ) -> Result<SessionRecord, IpcError> {
     let id = SessionId::parse(&id)?;
-    let (record, stale) = state.connector.sessions.update(&id, &input)?;
-    if stale.is_some() {
-        // Auth method changed: the old secret no longer applies.
-        state.connector.forget_secret(&id).await.ok();
-    }
-    Ok(record)
+    Ok(state.connector.update_session(&id, &input).await?)
 }
 
 #[tauri::command]
@@ -371,13 +366,10 @@ fn file_safe(folder: &str) -> String {
     }
 }
 
-/// Largest pasted import accepted (a few thousand sessions fit easily).
-const MAX_IMPORT_BYTES: usize = 5 * 1024 * 1024;
-
 /// Imports sessions from pasted export JSON.
 #[tauri::command]
 pub fn sessions_import(state: State<'_, AppState>, json: String) -> Result<ImportReport, IpcError> {
-    if json.len() > MAX_IMPORT_BYTES {
+    if json.len() > app_core::MAX_IMPORT_BYTES {
         return Err(IpcError::coded(
             "invalid",
             "the import is larger than 5 MiB; split it into smaller files",
@@ -537,23 +529,20 @@ pub async fn credential_save(
         }
         .into());
     }
-    let store = &state.connector.sessions;
-    let id = match request.id {
-        Some(id) => {
-            let id = app_core::CredentialId::parse(&id)?;
-            store.update_credential(&id, &request.name, &request.username)?;
-            id
-        }
-        None => store.create_credential(&request.name, &request.username)?.0,
-    };
-    if let Some(p) = password.filter(|p| !p.is_empty()) {
-        state
-            .connector
-            .set_credential_password(&id, Some(p))
-            .await?;
-    } else if request.clear_password {
-        state.connector.set_credential_password(&id, None).await?;
-    }
+    let id = request
+        .id
+        .map(|id| app_core::CredentialId::parse(&id))
+        .transpose()?;
+    let id = state
+        .connector
+        .save_credential(
+            id,
+            &request.name,
+            &request.username,
+            password,
+            request.clear_password,
+        )
+        .await?;
     Ok(id.as_str().to_owned())
 }
 

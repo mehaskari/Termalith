@@ -175,6 +175,12 @@ driver.on("error", (e) => {
   console.error(`tauri-driver: ${e.message}`);
   process.exit(1);
 });
+let finished = false;
+driver.on("exit", (code) => {
+  if (finished) return;
+  console.error(`tauri-driver ended (${code})`);
+  process.exit(1);
+});
 
 try {
   await step("the window opens on the home screen", async () => {
@@ -283,6 +289,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (session) await stop().catch(() => {});
+  finished = true;
   driver.kill();
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }

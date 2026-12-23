@@ -96,12 +96,25 @@ jobs:
           export PATH="$RUNNER_TEMP/tools/bin:$PATH"
           dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" node scripts/e2e.mjs target/debug/termalith-desktop
 
+      # Microsoft's driver has to match the WebView2 runtime exactly.
+      - name: Get the Edge driver for this WebView2 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id").pv
+          Write-Host "WebView2 $version"
+          $zip = "$env:RUNNER_TEMP\edgedriver.zip"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+          Expand-Archive $zip "$env:RUNNER_TEMP\edgedriver"
+          & "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" --version
+
       - name: End-to-end test (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           export PATH="$(cygpath "$RUNNER_TEMP")/tools/bin:$PATH"
-          node scripts/e2e.mjs target/debug/termalith-desktop.exe "$EDGEWEBDRIVER\\msedgedriver.exe"
+          node scripts/e2e.mjs target/debug/termalith-desktop.exe "$RUNNER_TEMP\\edgedriver\\msedgedriver.exe"
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}

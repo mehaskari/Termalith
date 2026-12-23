@@ -30,6 +30,7 @@ import { type GpuUser, gpuPool } from "./gpuPool";
 import { type WebLink, followLink, webLink } from "./links";
 import { connectFailureLines, describeError, describeExit } from "./messages";
 import { pasteWarnings, revealHidden } from "./pasteCheck";
+import { onTerminalData } from "./typedInput";
 import { Dialog } from "../ui/Dialog";
 import { focusFirstItem, menuKeyDown } from "../ui/menuKeys";
 import { isMacPlatform } from "../ui/shortcuts";
@@ -52,7 +53,7 @@ interface Props {
   /** The session ended; `payload.exit` is null when no exit status came
    * (for SSH: the connection was lost rather than the shell exiting). */
   onExited?: (payload: ExitPayload) => void;
-  /** Keyboard input typed into this terminal (used for broadcast). */
+  /** What the user typed or pasted into this terminal, without xterm's own replies (for broadcast and macros). */
   onInput?: (data: string) => void;
   settings?: Settings;
   theme?: ResolvedTheme;
@@ -297,10 +298,10 @@ export function TerminalView({
     // position query ConPTY sends at startup) before the id is known is
     // queued, not dropped: on Windows the shell produces no output until
     // that reply arrives.
-    const onData = term.onData((data) => {
+    const onData = onTerminalData(term, (data, typed) => {
       if (exited || startFailed) return;
       void input.push(data);
-      callbacks.current.onInput?.(data);
+      if (typed) callbacks.current.onInput?.(data);
     });
 
     let resizeFrame = 0;

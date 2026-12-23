@@ -33,6 +33,10 @@ const EXISTS: u16 = 6;
 const DEFAULT_BLOCK: usize = 512;
 const MAX_BLOCK: usize = 65464;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Longest wait for a reply before sending again. RFC 2349 lets a client
+/// ask for up to 255 s; with the retries one that never answers would keep
+/// its slot for 25 minutes. At most two minutes this way.
+const MAX_TIMEOUT: u64 = 20;
 const RETRIES: u32 = 5;
 /// Transfers at once; more requests get a "busy" error.
 const MAX_TRANSFERS: usize = 64;
@@ -107,6 +111,19 @@ struct Request {
 }
 
 impl Request {
+    /// How long to wait for a reply before sending again.
+    fn reply_timeout(&self) -> Duration {
+        self.timeout
+            .map_or(DEFAULT_TIMEOUT, |t| Duration::from_secs(t.min(MAX_TIMEOUT)))
+    }
+
+    /// The timeout option to acknowledge. The value has to be the client's
+    /// own, so one above the limit is left out: the client then goes by its
+    /// own default, and the server is free to choose (RFC 2347).
+    fn accepted_timeout(&self) -> Option<u64> {
+        self.timeout.filter(|t| *t <= MAX_TIMEOUT)
+    }
+
     fn parse(p: &[u8]) -> Option<Self> {
         let op = u16::from_be_bytes([*p.first()?, *p.get(1)?]);
         let write = match op {
@@ -291,13 +308,13 @@ async fn send(req: &Request, socket: &UdpSocket, shared: &Shared) -> Result<u64,
         .await
         .map_err(|_| Failure::tell(ACCESS, "cannot read the file"))?;
     let block = req.blksize.unwrap_or(DEFAULT_BLOCK);
-    let timeout = req.timeout.map_or(DEFAULT_TIMEOUT, Duration::from_secs);
+    let timeout = req.reply_timeout();
 
     let mut options = Vec::new();
     if let Some(b) = req.blksize {
         options.push(("blksize", b as u64));
     }
-    if let Some(t) = req.timeout {
+    if let Some(t) = req.accepted_timeout() {
         options.push(("timeout", t));
     }
     if req.tsize.is_some() {
@@ -394,12 +411,12 @@ async fn receive_into(
     file: &mut tokio::fs::File,
 ) -> Result<u64, Failure> {
     let block = req.blksize.unwrap_or(DEFAULT_BLOCK);
-    let timeout = req.timeout.map_or(DEFAULT_TIMEOUT, Duration::from_secs);
+    let timeout = req.reply_timeout();
     let mut options = Vec::new();
     if let Some(b) = req.blksize {
         options.push(("blksize", b as u64));
     }
-    if let Some(t) = req.timeout {
+    if let Some(t) = req.accepted_timeout() {
         options.push(("timeout", t));
     }
     if let Some(t) = req.tsize {
@@ -492,6 +509,80 @@ mod tests {
         bad.extend_from_slice(b"x\0mail\0");
         assert_eq!(Request::parse(&bad), None, "mail mode is obsolete");
         assert_eq!(Request::parse(&[0, 3, 0, 1]), None);
+    }
+
+    async fn server(root: &std::path::Path) -> (SocketAddr, CancellationToken) {
+        let shared = Arc::new(Shared {
+            root: std::fs::canonicalize(root).unwrap(),
+            allow_uploads: true,
+            activity: Arc::new(|_| {}),
+            logins: Default::default(),
+        });
+        let stop = CancellationToken::new();
+        let any = SocketAddr::from(([127, 0, 0, 1], 0));
+        let (addr, _) = serve(any, shared, stop.clone()).await.unwrap();
+        (addr, stop)
+    }
+
+    /// Sends a request with `options` (name and value, each ended by a
+    /// zero) and returns the server's first packet.
+    async fn first_reply(client: &UdpSocket, server: SocketAddr, op: u16, rest: &str) -> Vec<u8> {
+        let mut p = op.to_be_bytes().to_vec();
+        p.extend_from_slice(rest.as_bytes());
+        client.send_to(&p, server).await.unwrap();
+        let mut buf = vec![0u8; 2048];
+        let (n, _) = client.recv_from(&mut buf).await.unwrap();
+        buf.truncate(n);
+        buf
+    }
+
+    #[tokio::test]
+    async fn a_long_timeout_is_not_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), b"hello").unwrap();
+        let (addr, stop) = server(dir.path()).await;
+        let data = [&[0, 3, 0, 1][..], b"hello"].concat();
+        let ack = vec![0, 4, 0, 0];
+        for (op, request, reply) in [
+            (RRQ, "a\0octet\0timeout\x0020\0", oack(&[("timeout", 20)])),
+            (RRQ, "a\0octet\0timeout\x0021\0", data.clone()),
+            (
+                RRQ,
+                "a\0octet\0timeout\x00255\0tsize\x000\0",
+                oack(&[("tsize", 5)]),
+            ),
+            (WRQ, "b\0octet\0timeout\x005\0", oack(&[("timeout", 5)])),
+            (WRQ, "c\0octet\0timeout\x00255\0", ack),
+        ] {
+            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let got = first_reply(&client, addr, op, request).await;
+            assert_eq!(got, reply, "{request:?}");
+        }
+        stop.cancel();
+    }
+
+    #[tokio::test]
+    async fn silent_clients_give_their_slot_back() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), b"hello").unwrap();
+        let (addr, stop) = server(dir.path()).await;
+        let request = "a\0octet\0timeout\x00255\0";
+        let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        for _ in 0..MAX_TRANSFERS {
+            let got = first_reply(&silent, addr, RRQ, request).await;
+            assert_eq!(opcode(&got), Some(DATA));
+        }
+        let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let got = first_reply(&other, addr, RRQ, request).await;
+        assert_eq!(got, error_packet(0, "server busy"));
+
+        // Two minutes on a clock that jumps from timer to timer.
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(121)).await;
+        tokio::time::resume();
+        let got = first_reply(&other, addr, RRQ, request).await;
+        assert_eq!(opcode(&got), Some(DATA));
+        stop.cancel();
     }
 
     #[test]

@@ -44,7 +44,8 @@ jobs:
   build-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Without a cache, macOS x64 needs more than 45.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -222,14 +223,15 @@ jobs:
           export TERMALITH_TEST_FTP=127.0.0.1:2121 TERMALITH_TEST_FTPS=127.0.0.1:2990
           export TERMALITH_TEST_FTPS_IMPLICIT=127.0.0.1:2991
           export TERMALITH_TEST_FTPS_SHA256="$(openssl x509 -in "$cert.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
-          cargo test -p protocol-ftp --test real_server -- --nocapture
-          cargo test -p app-core --test ftp_login -- --nocapture
+          # --workspace: with -p, cargo picks other features and compiles
+          # most dependencies again (13 minutes on macOS x64).
+          cargo test --workspace --test real_server --test ftp_login -- --nocapture
 
       - name: Mosh against the test sshd (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y -q mosh
-          TERMALITH_TEST_MOSH=1 TERMALITH_REQUIRE_SSHD=1 cargo test -p app-core --test mosh_real -- --nocapture
+          TERMALITH_TEST_MOSH=1 TERMALITH_REQUIRE_SSHD=1 cargo test --workspace --test mosh_real -- --nocapture
 
       - name: Remote desktop against real servers (Linux)
         if: runner.os == 'Linux'

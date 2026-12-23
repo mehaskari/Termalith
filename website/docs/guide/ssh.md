@@ -110,6 +110,11 @@ lost. Reconnecting in 5 s…* with **Cancel**. Turn it off in
 [Settings](settings.md#connections) with *Reconnect automatically*. If a tab
 looks connected but hangs, right-click it and choose **Reconnect**.
 
+A reconnected tab opens its side panel (Snippets, Tunnels or Files) and its
+split panes again. The panes get new shells, the Files panel starts in its
+first folder again, and tunnels ended with the old connection: start them
+again in the panel.
+
 ## Tunnels
 
 **Tunnels** on an SSH tab forwards ports through the connection:

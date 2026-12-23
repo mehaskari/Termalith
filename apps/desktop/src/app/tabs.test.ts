@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OPEN_WITHOUT_ASKING, asksBeforeOpening } from "./bulkOpen";
-import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, frontAfterReconnect, patched, replaceTab, sameLinks, sessionLinks, splitOpener } from "./tabs";
+import { type Tab, closeOthersPlan, connected, duplicateKind, needsCloseConfirm, frontAfterReconnect, patched, replaceTab, sameLinks, sessionLinks, splitOpener } from "./tabs";
+
+// A split pane's opener answers which terminal's connection it asked for.
+vi.mock("../terminal/api", async (original) => ({
+  ...(await original<typeof import("../terminal/api")>()),
+  splitTerminal: (source: number) => async () => source,
+}));
 
 const tab = (key: number, patch: Partial<Tab> = {}): Tab => ({
   key,
@@ -94,6 +100,69 @@ describe("tab updates", () => {
     expect(front).toBe(4);
     // Reconnected by hand, the tab comes to the front.
     expect(frontAfterReconnect(2, 3, 5, true)).toBe(5);
+  });
+});
+
+describe("a reconnected tab", () => {
+  const pane = (key: number, source: number) => ({ key, open: async () => source });
+  const fresh = (key: number, patch: Partial<Tab> = {}) => tab(key, { terminalId: undefined, ...patch });
+  const sources = (t: Tab | undefined) => Promise.all((t?.splits ?? []).map((s) => s.open(80, 24, () => {}, () => {})));
+
+  it("opens its panel and panes again, on the new connection", async () => {
+    const old = tab(1, {
+      ended: true,
+      filesOpen: true,
+      followFolder: true,
+      shellFolder: { host: "web1", path: "/srv" },
+      direction: "grid",
+      splits: [pane(2, 1), pane(3, 1)],
+    });
+    const [waiting] = replaceTab([old, fresh(4, { startup: "uptime" })], 1, 4, 5);
+    expect(waiting).toMatchObject({ key: 4, filesOpen: true, followFolder: true, direction: "grid", startup: "uptime" });
+    expect(waiting?.terminalId).toBeUndefined();
+    expect(waiting?.ended).toBeUndefined();
+    expect(waiting?.shellFolder).toBeUndefined();
+
+    const [now] = connected([waiting as Tab], 4, 40);
+    expect(now).toMatchObject({ terminalId: 40, startup: undefined, filesOpen: true });
+    expect(now?.splits.map((s) => [s.key, s.restored])).toEqual([
+      [2, true],
+      [3, true],
+    ]);
+    expect(await sources(now)).toEqual([40, 40]);
+  });
+
+  it("keeps both through an attempt that failed", async () => {
+    let tabs = [tab(1, { ended: true, tunnelsOpen: true, splits: [pane(2, 1)] })];
+    tabs = replaceTab([...tabs, fresh(3)], 1, 3, 4);
+    tabs = patched(tabs, 3, { ended: true });
+    tabs = connected(replaceTab([...tabs, fresh(4)], 3, 4, 5), 4, 40);
+    expect(tabs[0]).toMatchObject({ key: 4, tunnelsOpen: true });
+    expect(await sources(tabs[0])).toEqual([40]);
+  });
+
+  it("keeps a name the user gave it, and only that", () => {
+    const again = (old: Tab) => replaceTab([old, fresh(4, { title: "web1" })], 1, 4, 5)[0]?.title;
+    expect(again(tab(1, { title: "my server", renamed: true }))).toBe("my server");
+    expect(again(tab(1, { title: "old name" }))).toBe("web1");
+  });
+
+  it("gets its own layout when several reconnect at once", async () => {
+    let tabs = [
+      tab(1, { filesOpen: true, splits: [pane(10, 1)] }),
+      tab(2),
+      tab(3, { snippetsOpen: true, direction: "column", splits: [pane(11, 3), pane(12, 3)] }),
+    ];
+    tabs = replaceTab([...tabs, fresh(20)], 1, 20, 21);
+    tabs = replaceTab([...tabs, fresh(21)], 3, 21, 22);
+    // The second one answers first.
+    tabs = connected(connected(tabs, 21, 210), 20, 200);
+    expect(keys(tabs)).toEqual([20, 2, 21]);
+    expect(tabs[0]).toMatchObject({ filesOpen: true, direction: "row" });
+    expect(tabs[0]?.snippetsOpen).toBeUndefined();
+    expect(tabs[2]).toMatchObject({ snippetsOpen: true, direction: "column" });
+    expect(await sources(tabs[0])).toEqual([200]);
+    expect(await sources(tabs[2])).toEqual([210, 210]);
   });
 });
 

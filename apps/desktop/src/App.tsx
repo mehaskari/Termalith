@@ -158,7 +158,7 @@ export function App() {
   const canSave = (info?.secretsAvailable ?? false) && (!info?.portable || masterProtected);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [recent, setRecent] = useState<string[]>(() => readRecent());
-  const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab, reconnectTab } =
+  const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, tabConnected, splitTab, closeSplit, closeTab, reconnectTab } =
     useTabs();
   const [sessionDialog, setSessionDialog] = useState<SessionDialogState | null>(null);
   const { passwordRequest, askPassword, answerPassword } = usePasswordPrompts();
@@ -498,7 +498,7 @@ export function App() {
         else setNotice("Drop a folder to share it with the file servers.");
         return;
       }
-      if (!(tab?.filesOpen || tab?.kind === "files") || tab.terminalId === undefined)
+      if (!(tab?.filesOpen || tab?.kind === "files") || tab.terminalId === undefined || tab.ended)
         setNotice("To upload, open Files on a connected SSH tab and drop the files again.");
       else if (e.payload.length === 0)
         setNotice("Nothing to upload: only files and folders can be dropped (a folder may be too large to read).");
@@ -1067,7 +1067,7 @@ export function App() {
                       open={t.open}
                       active={t.key === active}
                       onReady={(id) => {
-                        patchTab(t.key, { terminalId: id, startup: undefined });
+                        tabConnected(t.key, id);
                         if (t.startup) void writeTerminal(id, `${t.startup}\r`).catch(() => {});
                         if (settings.logSessions)
                           startLog(id, t.title).then(
@@ -1082,9 +1082,6 @@ export function App() {
                       onExited={(payload) =>
                         patchTab(t.key, {
                           ended: true,
-                          filesOpen: false,
-                          tunnelsOpen: false,
-                          snippetsOpen: false,
                           log: null,
                           // No exit status: the connection dropped, the shell did not exit.
                           reconnectAt:
@@ -1112,7 +1109,7 @@ export function App() {
                       }
                     />
                   </div>
-                  {t.splits.map((s) => (
+                  {t.terminalId !== undefined && t.splits.map((s) => (
                     <div key={s.key} className="pane-terminal split">
                       <button
                         type="button"
@@ -1123,21 +1120,35 @@ export function App() {
                       >
                         ×
                       </button>
-                      <TerminalView open={s.open} active={t.key === active} settings={settingsFor(t.sessionId)} theme={theme} />
+                      <TerminalView
+                        open={s.open}
+                        active={t.key === active}
+                        settings={settingsFor(t.sessionId)}
+                        theme={theme}
+                        focusOnOpen={!s.restored}
+                        onFailed={
+                          s.restored
+                            ? (e) => {
+                                closeSplit(t.key, s.key);
+                                setNotice(`${t.title}: a split pane could not be opened again: ${isIpcError(e) ? e.message : String(e)}`);
+                              }
+                            : undefined
+                        }
+                      />
                     </div>
                   ))}
                 </div>
-                {t.snippetsOpen && t.terminalId !== undefined && (
+                {t.snippetsOpen && t.terminalId !== undefined && !t.ended && (
                   <SnippetsPanel
                     terminalId={t.terminalId}
                     onClose={() => patchTab(t.key, { snippetsOpen: false })}
                     macrosVersion={macrosVersion}
                   />
                 )}
-                {t.tunnelsOpen && t.terminalId !== undefined && (
+                {t.tunnelsOpen && t.terminalId !== undefined && !t.ended && (
                   <TunnelsPanel terminalId={t.terminalId} onClose={() => patchTab(t.key, { tunnelsOpen: false })} />
                 )}
-                {t.filesOpen && t.terminalId !== undefined && (
+                {t.filesOpen && t.terminalId !== undefined && !t.ended && (
                   <FilesPanel
                     terminalId={t.terminalId}
                     dropped={t.key === active ? dropped : null}

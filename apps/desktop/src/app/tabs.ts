@@ -95,15 +95,42 @@ export function patched(tabs: Tab[], key: number, patch: Partial<Tab>): Tab[] {
   return tabs.map((x) => (x === t ? { ...x, ...patch } : x));
 }
 
+/** What a reconnected tab takes over: its side panel, its split panes and the name the user gave it. */
+function layout(t: Tab): Partial<Tab> & Pick<Tab, "splits"> {
+  const { filesOpen, tunnelsOpen, snippetsOpen, followFolder, direction, splits } = t;
+  const name = t.renamed ? { title: t.title, renamed: true } : {};
+  return { filesOpen, tunnelsOpen, snippetsOpen, followFolder, direction, splits, ...name };
+}
+
 /**
  * Puts the tabs numbered `first` up to (not including) `end` in the place of
- * tab `old`, which goes: a reconnected tab keeps its place. By number, as
- * several tabs can reconnect at once, before any of them is drawn.
+ * tab `old`, which goes: a reconnected tab keeps its place and its layout. By
+ * number, as several tabs can reconnect at once, before any of them is drawn.
  */
 export function replaceTab(tabs: Tab[], old: number, first: number, end: number): Tab[] {
   const isNew = (t: Tab) => t.key >= first && t.key < end;
   const added = tabs.filter(isNew);
-  return tabs.filter((t) => !isNew(t)).flatMap((t) => (t.key === old ? added : [t]));
+  return tabs
+    .filter((t) => !isNew(t))
+    .flatMap((t) => (t.key === old ? added.map((n) => ({ ...n, ...layout(t) })) : [t]));
+}
+
+/**
+ * Tab `key` is connected as terminal `id`. Panes taken over from before a
+ * reconnect get new shells on this connection; they are drawn only from now
+ * on, so none of them asks for one on the connection that is gone.
+ */
+export function connected(tabs: Tab[], key: number, id: TerminalId): Tab[] {
+  return tabs.map((t) =>
+    t.key === key
+      ? {
+          ...t,
+          terminalId: id,
+          startup: undefined,
+          splits: t.splits.map((s) => ({ ...s, open: splitOpener(t, id), restored: true })),
+        }
+      : t,
+  );
 }
 
 /** The tab in front after `old` reconnected as `now`; unless `show`, the one in use stays. */
@@ -135,11 +162,15 @@ const GRID_PANES = 4;
 export interface SplitPane {
   key: number;
   open: Opener;
+  /** Opened again after a reconnect, not by the user just now. */
+  restored?: boolean;
 }
 
 export interface Tab {
   key: number;
   title: string;
+  /** The user chose the title, so a reconnect keeps it. */
+  renamed?: boolean;
   kind: "local" | "ssh" | "serial" | "tools" | "desktop" | "editor" | "telnet" | "files" | "diff" | "rdp" | "home";
   /** A files tab on a protocol without terminals (FTP). */
   noShell?: boolean;
@@ -151,6 +182,7 @@ export interface Tab {
   terminalId?: TerminalId;
   /** Connection over (failed, or the remote shell exited). */
   ended?: boolean;
+  /** The side panel (at most one); kept, but not shown, while the connection is down. */
   filesOpen?: boolean;
   /** Latest shortcut command for the main terminal of this tab. */
   command?: { seq: number; action: "find" | "copy" | "paste" | "save" | "move" };
@@ -159,7 +191,7 @@ export interface Tab {
   /** Set when the connection was refused because the host key changed. */
   changedKey?: { host: string; port: number; presented: string; known: string[] };
   reconnect?: () => void;
-  /** Extra panes beside the main terminal. */
+  /** Extra panes beside the main terminal; shown once it is connected. */
   splits: SplitPane[];
   direction: "row" | "column" | "grid";
   /** Remote desktop tabs: the external client session (null while opening). */
@@ -206,11 +238,15 @@ export function useTabs() {
   }, []);
 
   const renameTab = useCallback((key: number, title: string) => {
-    setTabs((t) => patched(t, key, { title }));
+    setTabs((t) => patched(t, key, { title, renamed: true }));
   }, []);
 
   const patchTab = useCallback((key: number, patch: Partial<Tab>) => {
     setTabs((t) => patched(t, key, patch));
+  }, []);
+
+  const tabConnected = useCallback((key: number, id: TerminalId) => {
+    setTabs((t) => connected(t, key, id));
   }, []);
 
   const splitTab = useCallback((tab: Tab, direction: Tab["direction"]) => {
@@ -263,5 +299,5 @@ export function useTabs() {
     [closeTab],
   );
 
-  return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab, reconnectTab };
+  return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, tabConnected, splitTab, closeSplit, closeTab, reconnectTab };
 }

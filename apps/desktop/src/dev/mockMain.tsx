@@ -223,7 +223,7 @@ mockIPC(
       case "ssh_config_preview":
         return [
           { alias: "prod-web", input: { name: "prod-web", host: "prod-web.example.com", port: 22, username: "deploy", auth: { kind: "agent" }, folder: "SSH config" }, warnings: [], jumpAlias: null },
-          { alias: "db", input: { name: "db", host: "10.0.0.9", port: 2222, username: "postgres", auth: { kind: "keyFile", path: "/Users/me/.ssh/id_db" }, folder: "SSH config" }, warnings: [], jumpAlias: null },
+          { alias: "db", input: { name: "db", host: "10.0.0.9", port: 2222, username: "postgres", auth: { kind: "keyFile", path: "/Users/me/.ssh/id_db" }, folder: "SSH config" }, warnings: ["localforward is not supported yet and was not imported"], jumpAlias: null },
           { alias: "bastion", input: { name: "bastion", host: "bastion.example.com", port: 22, username: "me", auth: { kind: "agent" }, folder: "SSH config" }, warnings: [], jumpAlias: null },
           { alias: "app-internal", input: { name: "app-internal", host: "10.1.1.5", port: 22, username: "me", auth: { kind: "agent" }, folder: "SSH config" }, warnings: [], jumpAlias: "bastion" },
         ];
@@ -233,7 +233,8 @@ mockIPC(
           seed({ name: alias, host: `${alias}.example.com`, port: 22, username: "me", auth: { kind: "agent" }, folder: "SSH config" });
           created.push(alias);
         }
-        return { created, skipped: [], unresolvedJumps: [] };
+        // Empty like the backend's: the dialog lists the warnings of the hosts above.
+        return { created, skipped: [], unresolvedJumps: [], notImported: [] };
       }
       case "transfer_history":
         return [

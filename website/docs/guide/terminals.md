@@ -24,6 +24,7 @@ Every connection opens in a tab. Right-click a tab (or press
 **duplicate** (local and SSH), **save its output** or close other tabs.
 **Reconnect** closes the connection and opens it again, also when it still
 looks connected but hangs (SSH, Telnet, Mosh, serial and file browser tabs).
+The open side panel and split panes [come back](ssh.md#reconnect).
 <kbd>Cmd</kbd>+<kbd>K</kbd> (macOS) or
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> (Windows, Linux) opens the
 **command palette**, which searches tabs, sessions and actions. All
@@ -62,6 +63,8 @@ and serial tabs cannot be split, because the device has only one console.
 Pick the target terminals (**Select all** ticks every one); the source shows
 a red banner and every target is marked, so you always know where your
 keystrokes go. Type in the terminal with the red *BROADCASTING* banner.
+Everything you type or paste there goes to the targets; mouse clicks and
+scrolling in programs such as `htop` or `less` stay in that terminal.
 
 - **A whole folder at once:** right-click a folder in the sidebar →
   **Open all and type into them at once…** opens its SSH and Telnet
@@ -85,7 +88,7 @@ be typed, and choose whether to press <kbd>Enter</kbd>.
 
 ## Macros
 
-**Macro** on the toolbar records what you type, including the pauses. Stop it, check the
+**Macro** on the toolbar records what you type or paste, including the pauses. Stop it, check the
 recorded keys and give it a name; **▶** under *Macros* in the Snippets panel
 plays it in the current terminal. Recording captures everything, passwords
 included, and macros are stored unencrypted, so discard a recording if you

@@ -366,13 +366,10 @@ fn file_safe(folder: &str) -> String {
     }
 }
 
-/// Largest pasted import accepted (a few thousand sessions fit easily).
-const MAX_IMPORT_BYTES: usize = 5 * 1024 * 1024;
-
 /// Imports sessions from pasted export JSON.
 #[tauri::command]
 pub fn sessions_import(state: State<'_, AppState>, json: String) -> Result<ImportReport, IpcError> {
-    if json.len() > MAX_IMPORT_BYTES {
+    if json.len() > app_core::MAX_IMPORT_BYTES {
         return Err(IpcError::coded(
             "invalid",
             "the import is larger than 5 MiB; split it into smaller files",

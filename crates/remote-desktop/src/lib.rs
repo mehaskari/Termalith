@@ -27,7 +27,7 @@ pub enum DesktopError {
     #[error("invalid {field}: {reason}")]
     Invalid { field: &'static str, reason: String },
     #[error(
-        "no {protocol} client found (looked in: {checked}); install one, or turn on \"Show RDP and VNC sessions inside Termalith\" in Settings"
+        "no {protocol} client found (looked in: {checked}); install one, or turn on \"Show RDP and VNC inside Termalith\" in Settings"
     )]
     NoClient {
         protocol: &'static str,

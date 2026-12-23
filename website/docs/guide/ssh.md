@@ -101,6 +101,9 @@ and font**:
   when Termalith quits. Windows Firewall may ask once whether the X server
   may accept connections. An X server you started yourself (e.g. X410) is
   used as it is. The SSH server receives only a random substitute cookie.
+  Forwarding works like `ssh -Y` (trusted): programs on the server, and
+  anyone with root there, can see the other windows on that X server and what
+  you type in them, so turn it on only for servers you trust.
 - **Files only (SFTP, no terminal):** connecting opens the file browser
   directly.
 - **Allow old SSH algorithms:** for old switches and routers, see

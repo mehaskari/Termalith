@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   type DroppedFile,
   type RemoteEntry,
@@ -19,7 +19,9 @@ import {
   sftpSudoStop,
   sftpUpload,
 } from "../terminal/api";
+import { useHandlers } from "../app/useHandlers";
 import { Dialog } from "./Dialog";
+import { Latest } from "./latest";
 import { focusFirstItem, menuKeyDown } from "./menuKeys";
 import { TransferHistory } from "./TransferHistory";
 import { formatSize, joinRemote, parentRemote, percent } from "./paths";
@@ -100,6 +102,8 @@ interface Transfer {
   total: number | null;
   state: "queued" | "running" | "retrying" | "done" | "failed" | "cancelled" | "paused";
   detail?: string;
+  /** Uploads: the folder they go to. */
+  dir?: string;
   /** The backend can run it again (failed transiently, or cancelled). */
   retryable?: boolean;
 }
@@ -131,11 +135,185 @@ interface Props {
   };
 }
 
+/** Uploads finishing within this time refresh the folder together. */
+const REFRESH_DELAY_MS = 400;
+
 let transferKey = 1;
 
 function message(e: unknown): string {
   return isIpcError(e) ? e.message : String(e);
 }
+
+type FileAction = "download" | "rename" | "chmod" | "delete" | "compare" | "compareWith";
+
+/** What a file row asks the panel to do; the same object on every render. */
+interface FileListHandlers {
+  enter: (e: RemoteEntry) => void;
+  edit: (e: RemoteEntry) => void;
+  download: (e: RemoteEntry) => void;
+  toggleMenu: (e: RemoteEntry, button: HTMLButtonElement) => void;
+  closeMenu: () => void;
+  pick: (e: RemoteEntry, action: FileAction) => void;
+  key: (e: React.KeyboardEvent<HTMLUListElement>) => void;
+}
+
+const FileRow = memo(function FileRow({
+  e,
+  menuOpen,
+  menuRef,
+  compareWith,
+  canCompare,
+  on,
+}: {
+  e: RemoteEntry;
+  menuOpen: boolean;
+  menuRef: RefObject<HTMLSpanElement | null>;
+  /** The file picked with "Compare…", when it is another one. */
+  compareWith: string | null;
+  canCompare: boolean;
+  on: FileListHandlers;
+}) {
+  return (
+    <li className={menuOpen ? "menu-open" : undefined}>
+      {e.kind === "dir" ? (
+        <button
+          type="button"
+          className="file-row dir"
+          aria-label={`Folder ${e.name}`}
+          onClick={() => on.enter(e)}
+        >
+          <span className="file-icon" aria-hidden="true">▸</span>
+          <span className="file-name">{e.name}</span>
+          {e.permissions != null && (
+            <span className="file-mode" title={`Permissions ${modeOctal(e.permissions)}`}>
+              {modeString(e.permissions)}
+            </span>
+          )}
+        </button>
+      ) : (
+        <div className="file-row">
+          <span className="file-icon" aria-hidden="true">{e.kind === "symlink" ? "↪" : "·"}</span>
+          <span className="file-name" title={e.name}>{e.name}</span>
+          {e.permissions != null && (
+            <span className="file-mode" title={`Permissions ${modeOctal(e.permissions)}`}>
+              {modeString(e.permissions)}
+            </span>
+          )}
+          <span className="file-size">{formatSize(e.size)}</span>
+          {e.kind === "file" && (
+            <button type="button" className="icon" title={`Edit ${e.name}`} aria-label={`Edit ${e.name}`}
+              onClick={() => on.edit(e)}>
+              ✎
+            </button>
+          )}
+          {e.kind === "file" && (
+            <button type="button" className="icon" title={`Download ${e.name}`} aria-label={`Download ${e.name}`}
+              onClick={() => on.download(e)}>
+              ↓
+            </button>
+          )}
+        </div>
+      )}
+      <span className="file-menu">
+        <button type="button" className="icon" aria-label={`More actions for ${e.name}`} title="More"
+          aria-haspopup="menu" aria-expanded={menuOpen}
+          onClick={(ev) => on.toggleMenu(e, ev.currentTarget)}>
+          ⋯
+        </button>
+        {menuOpen && (
+          <span className="menu" role="menu" ref={menuRef} onKeyDown={(ev) => menuKeyDown(ev, on.closeMenu)}>
+            {e.kind === "dir" && (
+              <button type="button" role="menuitem" onClick={() => on.pick(e, "download")}>
+                Download folder
+              </button>
+            )}
+            <button type="button" role="menuitem" onClick={() => on.pick(e, "rename")}>
+              Rename…
+            </button>
+            {e.permissions != null && (
+              <button type="button" role="menuitem" onClick={() => on.pick(e, "chmod")}>
+                Permissions…
+              </button>
+            )}
+            {canCompare && e.kind === "file" && (
+              compareWith !== null ? (
+                <button type="button" role="menuitem" onClick={() => on.pick(e, "compareWith")}>
+                  Compare with {compareWith}
+                </button>
+              ) : (
+                <button type="button" role="menuitem" onClick={() => on.pick(e, "compare")}>
+                  Compare…
+                </button>
+              )
+            )}
+            <button type="button" role="menuitem" className="danger" onClick={() => on.pick(e, "delete")}>
+              Delete…
+            </button>
+          </span>
+        )}
+      </span>
+    </li>
+  );
+});
+
+/** Rows added per frame in large folders. */
+const ROW_CHUNK = 300;
+
+/**
+ * The files of a folder. Rendered only when the list itself changes, not for
+ * transfer progress or typing, and in chunks: folders can hold thousands.
+ */
+const FileList = memo(function FileList({
+  entries,
+  path,
+  loading,
+  failed,
+  menuFor,
+  menuRef,
+  compareBase,
+  canCompare,
+  on,
+}: {
+  entries: RemoteEntry[];
+  path: string | null;
+  loading: boolean;
+  failed: boolean;
+  menuFor: string | null;
+  menuRef: RefObject<HTMLSpanElement | null>;
+  compareBase: { dir: string; name: string } | null;
+  canCompare: boolean;
+  on: FileListHandlers;
+}) {
+  // The limit belongs to one folder; its refresh keeps every row drawn.
+  const [drawn, setDrawn] = useState<{ path: string | null; limit: number }>({ path, limit: ROW_CHUNK });
+  const limit = drawn.path === path ? drawn.limit : ROW_CHUNK;
+  useEffect(() => {
+    if (limit >= entries.length) return;
+    const frame = requestAnimationFrame(() => setDrawn({ path, limit: limit + ROW_CHUNK }));
+    return () => cancelAnimationFrame(frame);
+  }, [limit, entries.length, path]);
+  return (
+    <ul
+      className="files-list"
+      aria-busy={loading}
+      aria-label={path ? `Files in ${path} (Alt+Up or Backspace: parent folder)` : "Files"}
+      onKeyDown={on.key}
+    >
+      {entries.slice(0, limit).map((e) => (
+        <FileRow
+          key={e.name}
+          e={e}
+          menuOpen={menuFor === e.name}
+          menuRef={menuRef}
+          compareWith={compareBase && !(compareBase.dir === path && compareBase.name === e.name) ? compareBase.name : null}
+          canCompare={canCompare}
+          on={on}
+        />
+      ))}
+      {!loading && path && entries.length === 0 && !failed && <li className="files-empty">Empty folder</li>}
+    </ul>
+  );
+});
 
 export function FilesPanel({
   sudo,
@@ -210,22 +388,49 @@ export function FilesPanel({
     if (path) await load(path);
   }
 
+  const loads = useRef(new Latest());
+  /** The folder shown, for events that arrive after the user moved on. */
+  const shownPath = useRef<string | null>(null);
   const load = useCallback(
     async (p: string) => {
+      const counts = loads.current.start();
       setLoading(true);
       setError(null);
       try {
-        setEntries(await sftpList(terminalId, p));
+        const list = await sftpList(terminalId, p);
+        if (!counts()) return;
+        setEntries(list);
         setPath(p);
         setPathInput(p);
+        shownPath.current = p;
       } catch (e) {
-        setError(message(e));
+        if (counts()) setError(message(e));
       } finally {
-        setLoading(false);
+        if (counts()) setLoading(false);
       }
     },
     [terminalId],
   );
+
+  /**
+   * Shows new files after uploads into `dir`, if that folder is still open.
+   * Many files finishing together list the folder once, and a path being
+   * typed stays.
+   */
+  const refreshTimer = useRef<number | undefined>(undefined);
+  const refreshSoon = (dir: string) => {
+    if (refreshTimer.current !== undefined) return;
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = undefined;
+      if (shownPath.current !== dir) return;
+      const counts = loads.current.join();
+      sftpList(terminalId, dir).then(
+        (list) => counts() && setEntries(list),
+        () => {},
+      );
+    }, REFRESH_DELAY_MS);
+  };
+  useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
 
   useEffect(() => {
     sftpHome(terminalId).then(load, (e) => setError(message(e)));
@@ -239,7 +444,7 @@ export function FilesPanel({
   const update = (key: number, patch: Partial<Transfer>) =>
     setTransfers((ts) => ts.map((t) => (t.key === key ? { ...t, ...patch } : t)));
 
-  const onEvent = (key: number, refreshAfter: boolean) => (e: TransferEvent) => {
+  const onEvent = (key: number, uploadDir?: string) => (e: TransferEvent) => {
     switch (e.kind) {
       case "queued":
         update(key, { state: "queued" });
@@ -252,7 +457,7 @@ export function FilesPanel({
         break;
       case "done":
         update(key, { state: "done", detail: e.destination });
-        if (refreshAfter && path) void load(path);
+        if (uploadDir) refreshSoon(uploadDir);
         break;
       case "failed":
         update(key, { state: "failed", detail: e.message, retryable: e.retryable });
@@ -271,7 +476,7 @@ export function FilesPanel({
     // A paused download continues where it stopped.
     const transferred = t.state === "paused" ? t.transferred : 0;
     update(t.key, { state: "running", transferred, detail: undefined, retryable: false });
-    retryTransfer(t.id, onEvent(t.key, t.direction === "up")).then(
+    retryTransfer(t.id, onEvent(t.key, t.dir)).then(
       (id) => update(t.key, { id }),
       (e) => update(t.key, { state: "failed", detail: message(e), retryable: false }),
     );
@@ -293,7 +498,7 @@ export function FilesPanel({
       },
       ...ts,
     ]);
-    sftpDownload(terminalId, path, entry.name, folder ? null : entry.size, onEvent(key, false), connection, folder).then(
+    sftpDownload(terminalId, path, entry.name, folder ? null : entry.size, onEvent(key), connection, folder).then(
       (r) => update(key, { id: r.id }),
       (e) => update(key, { state: "failed", detail: message(e) }),
     );
@@ -307,10 +512,10 @@ export function FilesPanel({
       const key = transferKey++;
       const name = f.folder ? `${f.name}/` : f.name;
       setTransfers((ts) => [
-        { id: null, key, direction: "up", name, transferred: 0, total: f.size, state: "running" },
+        { id: null, key, direction: "up", name, transferred: 0, total: f.size, state: "running", dir: path },
         ...ts,
       ]);
-      sftpUpload(terminalId, f.token, path, onEvent(key, true), connection).then(
+      sftpUpload(terminalId, f.token, path, onEvent(key, path), connection).then(
         (id) => update(key, { id }),
         (e) => update(key, { state: "failed", detail: message(e) }),
       );
@@ -319,6 +524,30 @@ export function FilesPanel({
     // onEvent/load capture `path`; re-running on their identity is unwanted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dropped, path === null]);
+
+  const listHandlers = useHandlers<FileListHandlers>({
+    enter: (e) => path && void load(joinRemote(path, e.name)),
+    edit: (e) => path && onEdit(path, e.name),
+    download,
+    toggleMenu: (e, button) => {
+      menuOpener.current = button;
+      setMenuFor(menuFor === e.name ? null : e.name);
+    },
+    closeMenu,
+    pick: (e, action) => {
+      setMenuFor(null);
+      if (action === "download") download(e);
+      else if (action === "chmod") setOp({ kind: "chmod", entry: e, mode: e.permissions ?? 0 });
+      else if (action === "rename" || action === "delete") setOp({ kind: action, entry: e });
+      else if (!path) return;
+      else if (action === "compare") setCompareBase({ dir: path, name: e.name });
+      else if (compareBase) {
+        onCompare?.(compareBase, { dir: path, name: e.name });
+        setCompareBase(null);
+      }
+    },
+    key: listKey,
+  });
 
   async function toggleRoot() {
     if (!sudo) return;
@@ -418,102 +647,17 @@ export function FilesPanel({
       )}
       {showHistory && <TransferHistory />}
       {error && <p className="files-error" role="alert">{error}</p>}
-      <ul
-        className="files-list"
-        aria-busy={loading}
-        aria-label={path ? `Files in ${path} (Alt+Up or Backspace: parent folder)` : "Files"}
-        onKeyDown={listKey}
-      >
-        {entries.map((e) => (
-          <li key={e.name}>
-            {e.kind === "dir" ? (
-              <button
-                type="button"
-                className="file-row dir"
-                aria-label={`Folder ${e.name}`}
-                onClick={() => path && void load(joinRemote(path, e.name))}
-              >
-                <span className="file-icon" aria-hidden="true">▸</span>
-                <span className="file-name">{e.name}</span>
-                {e.permissions != null && (
-                  <span className="file-mode" title={`Permissions ${modeOctal(e.permissions)}`}>
-                    {modeString(e.permissions)}
-                  </span>
-                )}
-              </button>
-            ) : (
-              <div className="file-row">
-                <span className="file-icon" aria-hidden="true">{e.kind === "symlink" ? "↪" : "·"}</span>
-                <span className="file-name" title={e.name}>{e.name}</span>
-                {e.permissions != null && (
-                  <span className="file-mode" title={`Permissions ${modeOctal(e.permissions)}`}>
-                    {modeString(e.permissions)}
-                  </span>
-                )}
-                <span className="file-size">{formatSize(e.size)}</span>
-                {e.kind === "file" && (
-                  <button type="button" className="icon" title={`Edit ${e.name}`} aria-label={`Edit ${e.name}`}
-                    onClick={() => path && onEdit(path, e.name)}>
-                    ✎
-                  </button>
-                )}
-                {e.kind === "file" && (
-                  <button type="button" className="icon" title={`Download ${e.name}`} aria-label={`Download ${e.name}`}
-                    onClick={() => download(e)}>
-                    ↓
-                  </button>
-                )}
-              </div>
-            )}
-            <span className="file-menu">
-              <button type="button" className="icon" aria-label={`More actions for ${e.name}`} title="More"
-                aria-haspopup="menu" aria-expanded={menuFor === e.name}
-                onClick={(ev) => {
-                  menuOpener.current = ev.currentTarget;
-                  setMenuFor(menuFor === e.name ? null : e.name);
-                }}>
-                ⋯
-              </button>
-              {menuFor === e.name && (
-                <span className="menu" role="menu" ref={menuRef} onKeyDown={(ev) => menuKeyDown(ev, closeMenu)}>
-                  {e.kind === "dir" && (
-                    <button type="button" role="menuitem" onClick={() => { setMenuFor(null); download(e); }}>
-                      Download folder
-                    </button>
-                  )}
-                  <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setOp({ kind: "rename", entry: e }); }}>
-                    Rename…
-                  </button>
-                  {e.permissions != null && (
-                    <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setOp({ kind: "chmod", entry: e, mode: e.permissions ?? 0 }); }}>
-                      Permissions…
-                    </button>
-                  )}
-                  {onCompare && e.kind === "file" && path && (
-                    compareBase && !(compareBase.dir === path && compareBase.name === e.name) ? (
-                      <button type="button" role="menuitem" onClick={() => {
-                        setMenuFor(null);
-                        onCompare(compareBase, { dir: path, name: e.name });
-                        setCompareBase(null);
-                      }}>
-                        Compare with {compareBase.name}
-                      </button>
-                    ) : (
-                      <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setCompareBase({ dir: path, name: e.name }); }}>
-                        Compare…
-                      </button>
-                    )
-                  )}
-                  <button type="button" role="menuitem" className="danger" onClick={() => { setMenuFor(null); setOp({ kind: "delete", entry: e }); }}>
-                    Delete…
-                  </button>
-                </span>
-              )}
-            </span>
-          </li>
-        ))}
-        {!loading && path && entries.length === 0 && !error && <li className="files-empty">Empty folder</li>}
-      </ul>
+      <FileList
+        entries={entries}
+        path={path}
+        loading={loading}
+        failed={error !== null}
+        menuFor={menuFor}
+        menuRef={menuRef}
+        compareBase={compareBase}
+        canCompare={!!onCompare}
+        on={listHandlers}
+      />
 
       <p className="files-hint">Drop files or folders onto the window to upload them here. Downloads go to your Downloads folder.</p>
 

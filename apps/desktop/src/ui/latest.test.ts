@@ -12,11 +12,23 @@ describe("folder listings", () => {
 
   it("a refresh in the background never replaces a folder being opened", () => {
     const loads = new Latest();
-    const refresh = loads.join();
+    loads.show("/a");
+    const refresh = loads.refresh("/a");
     expect(refresh()).toBe(true);
     const open = loads.start();
     expect(refresh()).toBe(false);
-    loads.join();
+    loads.refresh("/a");
     expect(open()).toBe(true);
+  });
+
+  it("a refresh begun while another folder loads is not shown there", () => {
+    const loads = new Latest();
+    loads.show("/a");
+    const open = loads.start();
+    const refresh = loads.refresh("/a");
+    expect(refresh()).toBe(true);
+    expect(open()).toBe(true);
+    loads.show("/b");
+    expect(refresh()).toBe(false);
   });
 });

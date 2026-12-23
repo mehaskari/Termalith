@@ -389,8 +389,6 @@ export function FilesPanel({
   }
 
   const loads = useRef(new Latest());
-  /** The folder shown, for events that arrive after the user moved on. */
-  const shownPath = useRef<string | null>(null);
   const load = useCallback(
     async (p: string) => {
       const counts = loads.current.start();
@@ -402,7 +400,7 @@ export function FilesPanel({
         setEntries(list);
         setPath(p);
         setPathInput(p);
-        shownPath.current = p;
+        loads.current.show(p);
       } catch (e) {
         if (counts()) setError(message(e));
       } finally {
@@ -422,8 +420,8 @@ export function FilesPanel({
     if (refreshTimer.current !== undefined) return;
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = undefined;
-      if (shownPath.current !== dir) return;
-      const counts = loads.current.join();
+      if (!loads.current.isShown(dir)) return;
+      const counts = loads.current.refresh(dir);
       sftpList(terminalId, dir).then(
         (list) => counts() && setEntries(list),
         () => {},

@@ -4,6 +4,7 @@
  */
 export class Latest {
   private turn = 0;
+  private shown: string | null = null;
 
   /** Starts a request that replaces all earlier ones; the result says whether it still counts. */
   start(): () => boolean {
@@ -11,9 +12,21 @@ export class Latest {
     return () => mine === this.turn;
   }
 
-  /** A request in the background: it replaces nothing, and counts until something starts. */
-  join(): () => boolean {
+  /** The folder now shown. */
+  show(folder: string): void {
+    this.shown = folder;
+  }
+
+  isShown(folder: string): boolean {
+    return this.shown === folder;
+  }
+
+  /**
+   * A refresh of `folder` in the background: it replaces nothing, and counts
+   * only while that folder is shown and no other was asked for since.
+   */
+  refresh(folder: string): () => boolean {
     const mine = this.turn;
-    return () => mine === this.turn;
+    return () => mine === this.turn && this.shown === folder;
   }
 }

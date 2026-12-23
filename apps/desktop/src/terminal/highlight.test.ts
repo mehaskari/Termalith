@@ -71,6 +71,24 @@ describe("coloring while output arrives", () => {
     highlighter.dispose();
   });
 
+  it("does not color the scrollback again after the screen was cleared or redrawn", async () => {
+    const { colored, highlighter, print } = start();
+    await print("error\r\n".repeat(12));
+    await wait(200);
+    expect(colored).toHaveLength(12);
+    await print("\x1b[H\x1b[2Jplain\r\n");
+    await wait(200);
+    expect(colored).toHaveLength(12);
+    await print("error\r\n");
+    await wait(200);
+    expect(colored).toHaveLength(13);
+    // A program that goes up and draws its lines anew.
+    await print("\x1b[H\x1b[Jplain\r\nerror\r\n");
+    await wait(200);
+    expect(colored).toHaveLength(14);
+    highlighter.dispose();
+  });
+
   it("does not wait for output that never pauses, also after being turned off and on", async () => {
     const { colored, highlighter, print } = start();
     await print("plain\r\n");

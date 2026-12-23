@@ -100,6 +100,17 @@ export class OutputHighlighter implements IDisposable {
     this.timer = setTimeout(() => this.scan(), SCAN_DELAY_MS);
   }
 
+  /**
+   * The marked line. The mark is gone when that line was trimmed (all of the
+   * buffer is new then) or erased, as by Ctrl+L, which leaves the scrollback
+   * with its colors: go on after the last colored line.
+   */
+  private firstNew(): number {
+    if (this.next && !this.next.isDisposed) return this.next.line;
+    const last = this.decorations.findLast((d) => !d.isDisposed);
+    return last ? last.marker.line + 1 : 0;
+  }
+
   private stop() {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -133,8 +144,7 @@ export class OutputHighlighter implements IDisposable {
     const buffer = this.term.buffer.active;
     if (buffer.type !== "normal") return;
     const cursor = buffer.baseY + buffer.cursorY;
-    // -1 once the marked line was trimmed or cleared: everything is new then.
-    const from = Math.max(Math.min(this.next?.line ?? -1, cursor), cursor - MAX_LINES_PER_SCAN, 0);
+    const from = Math.max(Math.min(this.firstNew(), cursor), cursor - MAX_LINES_PER_SCAN, 0);
     // The cursor's line may still grow.
     for (let y = from; y < cursor; y++) {
       const line = buffer.getLine(y);

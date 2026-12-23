@@ -188,6 +188,12 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   session stays on your computer and is kept when the file is read again. If
   the file changes the session's address, port, protocol, kind of login or
   jump host, Termalith asks for the password again. Favorites are always kept.
+- Some settings in such a file give the server, or whoever can change the
+  file, more than a login: a command after login, SSH agent forwarding, X11
+  forwarding and old SSH algorithms. They stay off until you choose **Allow**.
+  Termalith asks once per file, at the next start; the answer also covers
+  later changes to the file. **Allow** and **Turn off** are also in
+  **Settings → Shared sessions**. The sessions work either way.
 - Only `https://` addresses are accepted, so the list cannot be changed on
   the way; up to 10 files or addresses. **Remove** drops the source, its
   sessions and their saved passwords.

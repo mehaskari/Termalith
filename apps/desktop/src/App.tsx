@@ -20,6 +20,8 @@ import {
   type SessionRecord,
   appInfo,
   listFolders,
+  type SharedSource,
+  allowSharedSource,
   listSharedSources,
   syncShared,
   launchRequests,
@@ -75,6 +77,7 @@ import { focusFirstItem, menuKeyDown } from "./ui/menuKeys";
 import { ImportDialog } from "./ui/ImportDialog";
 import { PasswordDialog } from "./ui/PasswordDialog";
 import { SessionDialog } from "./ui/SessionDialog";
+import { SharedSettingsDialog, needsAnswer } from "./ui/SharedSettingsDialog";
 import { TunnelsPanel } from "./ui/TunnelsPanel";
 import { FOLDER_REPORT_SETUP } from "./terminal/osc7";
 import { MacroRecorder } from "./terminal/macro";
@@ -422,6 +425,16 @@ export function App() {
     }
     // Nothing could be opened: the home screen shows.
   };
+  /** Shared files whose sensitive settings wait for a yes or no. */
+  const [sharedQuestions, setSharedQuestions] = useState<SharedSource[]>([]);
+  const sharedQuestion = sharedQuestions[0];
+  const answerShared = (source: SharedSource, allow: boolean | null) => {
+    setSharedQuestions((q) => q.filter((s) => s.id !== source.id));
+    if (allow === null) return;
+    allowSharedSource(source.id, allow)
+      .then(() => (allow ? syncShared() : undefined))
+      .then(refresh, (e) => setNotice(isIpcError(e) ? e.message : String(e)));
+  };
   const didOpenInitialTab = useRef(false);
   useEffect(() => {
     appInfo().then(setInfo, () => setInfo({ version: "?", secretsAvailable: false, agentAvailable: false }));
@@ -430,7 +443,13 @@ export function App() {
     // Shared session files are read again at every start.
     listSharedSources().then(
       (list) => {
-        if (list.length > 0) void syncShared().then(refresh, () => {});
+        if (list.length === 0) return;
+        void syncShared()
+          .then(() => {
+            refresh();
+            return listSharedSources();
+          })
+          .then((now) => setSharedQuestions(now.filter(needsAnswer)), () => {});
       },
       () => {},
     );
@@ -1172,6 +1191,13 @@ export function App() {
       )}
       {userRequest && !passwordRequest && !legacyRequest && (
         <UserNameDialog key={userRequest.id} question={userRequest} onAnswer={answerUser} />
+      )}
+      {sharedQuestion && !passwordRequest && !legacyRequest && !userRequest && (
+        <SharedSettingsDialog
+          key={sharedQuestion.id}
+          source={sharedQuestion}
+          onAnswer={(allow) => answerShared(sharedQuestion, allow)}
+        />
       )}
       {legacyRequest && !passwordRequest && (
         <LegacyAlgorithmsDialog key={legacyRequest.id} question={legacyRequest} onAnswer={answerLegacy} />

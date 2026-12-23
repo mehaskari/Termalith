@@ -8,15 +8,47 @@ use std::path::PathBuf;
 
 use credential_store::CredentialRef;
 use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::AppError;
 use crate::folders::normalize_folder;
 use crate::sessions::{
-    Icon, MAX_JUMP_DEPTH, S3Options, SerialOptions, SessionId, SessionStore, appearance_json,
-    auth_columns, now, tags_json,
+    Icon, MAX_JUMP_DEPTH, S3Options, SerialOptions, SessionId, SessionInput, SessionStore,
+    appearance_json, auth_columns, now, tags_json,
 };
 use crate::settings::{MAX_IMPORT_BYTES, parse_export};
+
+/// How many sessions of a file use settings that give the server, or
+/// whoever can change the file, more than a login. They stay off until the
+/// user allows them once for the source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sensitive {
+    /// Run a command after login.
+    pub commands: usize,
+    /// Forward the SSH agent.
+    pub agent: usize,
+    /// Forward X11.
+    pub x11: usize,
+    /// Accept old SSH algorithms.
+    pub legacy: usize,
+}
+
+impl Sensitive {
+    fn count(&mut self, input: &SessionInput) {
+        self.commands += usize::from(input.startup_command.is_some());
+        self.agent += usize::from(input.forward_agent);
+        self.x11 += usize::from(input.x11_forward);
+        self.legacy += usize::from(input.legacy_ssh);
+    }
+}
+
+fn turn_off(input: &mut SessionInput) {
+    input.startup_command = None;
+    input.forward_agent = false;
+    input.x11_forward = false;
+    input.legacy_ssh = false;
+}
 
 /// Most shared sources.
 const MAX_SOURCES: usize = 10;
@@ -32,6 +64,10 @@ pub struct SharedSource {
     pub synced_at: Option<i64>,
     pub last_error: Option<String>,
     pub sessions: usize,
+    /// The user's answer about `sensitive`; `None`: not asked yet.
+    pub allowed: Option<bool>,
+    /// What the file asked for when it was last read.
+    pub sensitive: Sensitive,
 }
 
 /// Where a source is read from.
@@ -81,7 +117,8 @@ impl SessionStore {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT s.id, s.label, s.location, s.synced_at, s.last_error,
-                    (SELECT count(*) FROM sessions WHERE shared_source = s.id)
+                    (SELECT count(*) FROM sessions WHERE shared_source = s.id),
+                    s.allowed, s.sensitive
              FROM shared_sources s ORDER BY s.label COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -92,6 +129,11 @@ impl SessionStore {
                 synced_at: r.get(3)?,
                 last_error: r.get(4)?,
                 sessions: r.get::<_, i64>(5)? as usize,
+                allowed: r.get(6)?,
+                sensitive: r
+                    .get::<_, Option<String>>(7)?
+                    .and_then(|j| serde_json::from_str(&j).ok())
+                    .unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -128,16 +170,27 @@ impl SessionStore {
         Ok(creds)
     }
 
-    fn source(&self, id: &str) -> Result<(String, Location), AppError> {
-        self.conn()
-            .query_row(
-                "SELECT label, location FROM shared_sources WHERE id = ?1",
+    /// Keeps the user's answer about a source's sensitive settings. "No"
+    /// turns them off at once; "yes" takes effect when the file is read next.
+    pub fn allow_shared_source(&self, id: &str, allow: bool) -> Result<(), AppError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE shared_sources SET allowed = ?2 WHERE id = ?1",
+            params![id, allow],
+        )?;
+        if n == 0 {
+            return Err(AppError::NotFound);
+        }
+        if !allow {
+            tx.execute(
+                "UPDATE sessions SET startup_command = NULL, forward_agent = 0,
+                 x11_forward = 0, legacy_ssh = 0 WHERE shared_source = ?1",
                 [id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?
-            .map(|(l, loc)| (l, Location::parse(&loc)))
-            .ok_or(AppError::NotFound)
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Replaces a source's sessions with the file's. Sessions keep their id
@@ -146,10 +199,18 @@ impl SessionStore {
     /// be able to send a saved password to another server or in plain text.
     /// The secrets no session uses any more are returned for deletion.
     pub fn apply_shared(&self, id: &str, json: &str) -> Result<Applied, AppError> {
-        let (label, _) = self.source(id)?;
         let mut entries = parse_export(json)?;
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let (label, allowed) = tx
+            .query_row(
+                "SELECT label, allowed FROM shared_sources WHERE id = ?1",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<bool>>(1)?)),
+            )
+            .optional()?
+            .ok_or(AppError::NotFound)?;
+        let mut sensitive = Sensitive::default();
         let before = secrets_of(&tx, id)?;
         let existing: Vec<(String, String)> = {
             let mut stmt = tx.prepare("SELECT id, name FROM sessions WHERE shared_source = ?1")?;
@@ -175,6 +236,10 @@ impl SessionStore {
                     .any(|(_, n)| n.eq_ignore_ascii_case(&input.name))
             {
                 continue;
+            }
+            sensitive.count(input);
+            if allowed != Some(true) {
+                turn_off(input);
             }
             let (kind, key) = auth_columns(&input.auth);
             let sid = match existing
@@ -255,8 +320,8 @@ impl SessionStore {
             }
         }
         tx.execute(
-            "UPDATE shared_sources SET synced_at = ?2, last_error = NULL WHERE id = ?1",
-            params![id, t],
+            "UPDATE shared_sources SET synced_at = ?2, last_error = NULL, sensitive = ?3 WHERE id = ?1",
+            params![id, t, serde_json::to_string(&sensitive).ok()],
         )?;
         let after = secrets_of(&tx, id)?;
         tx.commit()?;
@@ -473,6 +538,71 @@ mod tests {
             assert_ne!(changed, base);
             assert!(!saved(&changed), "{to}");
         }
+    }
+
+    #[test]
+    fn sensitive_settings_stay_off_until_the_source_is_allowed() {
+        let bold = WEB.replace(
+            r#""folder":"Prod"}"#,
+            r#""folder":"Prod","startupCommand":"uptime","forwardAgent":true,"x11Forward":true,"legacySsh":true}"#,
+        );
+        assert_ne!(bold, WEB);
+        let json = file(&format!("{bold},{JUMP}"));
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        let used = || {
+            let all = store.list().unwrap();
+            let s = all.into_iter().find(|s| s.input.name == "web-01").unwrap();
+            let on = [
+                s.input.startup_command.is_some(),
+                s.input.forward_agent,
+                s.input.x11_forward,
+                s.input.legacy_ssh,
+            ];
+            assert!(on.iter().all(|o| *o == on[0]), "{on:?}");
+            on[0]
+        };
+        let asks = Sensitive {
+            commands: 1,
+            agent: 1,
+            x11: 1,
+            legacy: 1,
+        };
+        let answer = || {
+            let s = store.shared_sources().unwrap().remove(0);
+            assert_eq!(s.sensitive, asks);
+            s.allowed
+        };
+        store.apply_shared(&src, &json).unwrap();
+        assert!(!used());
+        assert_eq!(answer(), None);
+        // Allowed once: kept when the file is read again.
+        store.allow_shared_source(&src, true).unwrap();
+        for _ in 0..2 {
+            store.apply_shared(&src, &json).unwrap();
+            assert!(used());
+        }
+        assert_eq!(answer(), Some(true));
+        // Taken back: off at once, and after the next reading.
+        store.allow_shared_source(&src, false).unwrap();
+        assert!(!used());
+        store.apply_shared(&src, &json).unwrap();
+        assert!(!used());
+        assert_eq!(answer(), Some(false));
+        assert!(store.allow_shared_source("none", true).is_err());
+        // The user's own sessions are not touched by an answer.
+        let mut own = store.list().unwrap().remove(0).input;
+        own.name = "mine".into();
+        own.folder = None;
+        own.jump_via = None;
+        own.forward_agent = true;
+        let own = store.create(&own).unwrap();
+        store.allow_shared_source(&src, false).unwrap();
+        let all = store.list().unwrap();
+        let mine = all.iter().find(|s| s.id == own.id).unwrap();
+        assert!(mine.input.forward_agent);
     }
 
     #[test]

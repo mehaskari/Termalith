@@ -316,6 +316,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
      ALTER TABLE sessions ADD COLUMN direct INTEGER NOT NULL DEFAULT 0;",
     // v30: manual order of sessions inside a folder (NULL: by name).
     "ALTER TABLE sessions ADD COLUMN position INTEGER;",
+    // v31: whether a shared file may use its sensitive settings (NULL: not
+    // answered yet), and how many sessions in it have them (JSON).
+    "ALTER TABLE shared_sources ADD COLUMN allowed INTEGER;
+     ALTER TABLE shared_sources ADD COLUMN sensitive TEXT;",
 ];
 
 /// Backups kept next to the database, newest last.

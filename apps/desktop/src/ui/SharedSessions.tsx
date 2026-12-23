@@ -3,11 +3,13 @@ import {
   type SharedSource,
   addSharedFile,
   addSharedUrl,
+  allowSharedSource,
   isIpcError,
   listSharedSources,
   removeSharedSource,
   syncShared,
 } from "../terminal/api";
+import { sensitiveSettings } from "./SharedSettingsDialog";
 
 const msg = (e: unknown) => (isIpcError(e) ? e.message : String(e));
 
@@ -79,6 +81,18 @@ export function SharedSessionsSettings({ onChanged }: { onChanged: () => void })
               <button type="button" disabled={busy} aria-label={`Remove ${s.label}`} onClick={() => void act(() => removeSharedSource(s.id), false)}>
                 Remove
               </button>
+              {sensitiveSettings(s).length > 0 && (
+                <div className="shared-allow">
+                  <span className="hint">
+                    {s.allowed ? "Allowed: " : "Off until you allow it: "}
+                    {sensitiveSettings(s).join(", ")}
+                  </span>
+                  <button type="button" disabled={busy} aria-label={`${s.allowed ? "Turn off" : "Allow"} these settings of ${s.label}`}
+                    onClick={() => void act(() => allowSharedSource(s.id, !s.allowed))}>
+                    {s.allowed ? "Turn off" : "Allow"}
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

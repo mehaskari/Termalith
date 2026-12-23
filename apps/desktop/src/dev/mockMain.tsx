@@ -7,7 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { App } from "../App";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
-import type { HostKeyAnswer, SessionInput, SessionRecord } from "../terminal/api";
+import type { HostKeyAnswer, SessionInput, SessionRecord, SharedSource } from "../terminal/api";
 import { withSessionDefaults } from "../ui/sessionList";
 import { MovedTerminal, movedTerminalId } from "../ui/MovedTerminal";
 import "../styles.css";
@@ -166,7 +166,10 @@ function legacyCheck(s: SessionRecord | undefined, legacy: unknown) {
 }
 
 const mockFolders = new Set<string>(["Lab/Switches"]);
-const mockShared: Array<{ id: string; label: string; location: string; syncedAt: number | null; lastError: string | null; sessions: number }> = [];
+const mockShared: SharedSource[] = [];
+// mock.html?shared starts with a shared file whose settings need a yes.
+if (new URLSearchParams(location.search).has("shared"))
+  mockShared.push({ id: "src0", label: "Team", location: "https://intranet.example/termalith-sessions.json", syncedAt: null, lastError: null, sessions: 1, allowed: null, sensitive: { commands: 2, agent: 1, x11: 0, legacy: 1 } });
 const mockFolderIcons = new Map<string, { name: string; color?: string | null }>([["Network", { name: "router", color: "#2f9e44" }]]);
 
 const desktops = new Map<number, Record<string, unknown>>();
@@ -542,8 +545,13 @@ mockIPC(
       case "shared_source_add_url":
       case "shared_source_add_file": {
         const id = `src${mockShared.length + 1}`;
-        mockShared.push({ id, label: String(a.label), location: String(a.url ?? "/Volumes/Team/termalith-sessions.json"), syncedAt: null, lastError: null, sessions: 0 });
+        mockShared.push({ id, label: String(a.label), location: String(a.url ?? "/Volumes/Team/termalith-sessions.json"), syncedAt: null, lastError: null, sessions: 0, allowed: null, sensitive: { commands: 0, agent: 0, x11: 0, legacy: 0 } });
         return id;
+      }
+      case "shared_source_allow": {
+        const src = mockShared.find((x) => x.id === a.id);
+        if (src) src.allowed = Boolean(a.allow);
+        return null;
       }
       case "shared_source_remove": {
         const i = mockShared.findIndex((x) => x.id === a.id);
@@ -553,6 +561,7 @@ mockIPC(
       case "shared_sync":
         for (const src of mockShared) {
           src.sessions = 1;
+          src.sensitive = { commands: 2, agent: 1, x11: 0, legacy: 1 };
           src.syncedAt = Math.floor(Date.now() / 1000);
           if (![...sessions.values()].some((x) => x.name === `${src.label} jump`)) {
             seed({ name: `${src.label} jump`, host: "10.9.0.1", port: 22, username: "ops", auth: { kind: "agent" }, folder: src.label });

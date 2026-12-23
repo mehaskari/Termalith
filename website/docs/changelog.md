@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Security: shared session files ask before they get more than a login.** A
+  command after login, SSH agent forwarding, X11 forwarding and old SSH
+  algorithms from a shared file stay off until you allow them, once per file.
+  This also applies to files you already use: Termalith asks at the next
+  start.
+
 ## 0.8.2 (2026-12-23)
 
 - **Security: the master password now covers shared credentials.** In 0.8.0

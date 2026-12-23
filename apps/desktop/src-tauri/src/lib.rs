@@ -207,6 +207,7 @@ pub fn run() {
             sessions::shared_sources_list,
             sessions::shared_source_add_url,
             sessions::shared_source_add_file,
+            sessions::shared_source_allow,
             sessions::shared_source_remove,
             sessions::shared_sync,
             sessions::folder_icons_list,

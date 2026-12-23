@@ -5,7 +5,8 @@
 //! only in memory while unlocked. A forgotten master password cannot be
 //! recovered: the sealed secrets are lost.
 
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -162,6 +163,12 @@ enum State {
 pub struct VaultStore {
     inner: Arc<dyn SecretStore>,
     state: RwLock<State>,
+    /// Held while an entry is changed: sealing reads a value and writes it
+    /// back, and must not undo a password saved in between. Taken before
+    /// `state`.
+    writing: Mutex<()>,
+    /// Entries the last [`seal_plain`](Self::seal_plain) could not seal.
+    unsealed: AtomicUsize,
     /// Portable mode: plain values are never written (ADR-033).
     sealed_only: bool,
 }
@@ -172,6 +179,8 @@ impl VaultStore {
         Self {
             inner,
             state: RwLock::new(if protected { State::Locked } else { State::Off }),
+            writing: Mutex::new(()),
+            unsealed: AtomicUsize::new(0),
             sealed_only: false,
         }
     }
@@ -187,6 +196,10 @@ impl VaultStore {
         self.state.read().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn set(&self, s: State) {
         *self.state.write().unwrap_or_else(|e| e.into_inner()) = s;
     }
@@ -197,6 +210,12 @@ impl VaultStore {
 
     pub fn is_protected(&self) -> bool {
         !matches!(*self.state(), State::Off)
+    }
+
+    /// Saved secrets that could not be sealed and are still stored plain,
+    /// as of the last try.
+    pub fn unsealed(&self) -> usize {
+        self.unsealed.load(Ordering::Relaxed)
     }
 
     pub fn unlock(&self, key: DataKey) {
@@ -214,38 +233,49 @@ impl VaultStore {
     /// no protection any more.
     pub fn reset(&self) {
         self.set(State::Off);
+        self.unsealed.store(0, Ordering::Relaxed);
     }
 
-    /// Turns protection on: every listed secret is read and sealed.
-    /// Protection is on afterwards even if one failed (the first error is
-    /// returned): some may be sealed already, and need the key.
-    pub fn protect(&self, key: DataKey, refs: &[CredentialRef]) -> Result<(), SecretError> {
-        self.unlock(key);
-        self.seal_plain(refs)
-    }
-
-    /// Seals the listed secrets that are still stored plain. Needs the
-    /// store unlocked.
-    pub fn seal_plain(&self, refs: &[CredentialRef]) -> Result<(), SecretError> {
-        let state = self.state();
-        let State::Unlocked(key) = &*state else {
-            return Err(SecretError::Locked);
-        };
-        let mut first = Ok(());
+    /// Seals the listed secrets that are still stored plain, and returns the
+    /// references nothing is saved under. Needs the store unlocked. One that
+    /// fails stays as it is, readable, and the others are still sealed; the
+    /// first error is returned and [`unsealed`](Self::unsealed) counts them.
+    pub fn seal_plain(&self, refs: &[CredentialRef]) -> Result<Vec<CredentialRef>, SecretError> {
+        let mut missing = Vec::new();
+        let mut failed = 0;
+        let mut first = None;
         for r in refs {
-            let sealed = (|| {
-                if let Some(v) = self.inner.get(r)?
-                    && !is_sealed(&v)
-                {
-                    self.inner.put(r, &key.seal_secret(r, &v)?)?;
+            match self.seal_one(r) {
+                Ok(true) => {}
+                Ok(false) => missing.push(r.clone()),
+                // Locked meanwhile: the rest has to wait for the key.
+                Err(SecretError::Locked) => return Err(SecretError::Locked),
+                Err(e) => {
+                    failed += 1;
+                    first.get_or_insert(e);
                 }
-                Ok(())
-            })();
-            if first.is_ok() {
-                first = sealed;
             }
         }
-        first
+        self.unsealed.store(failed, Ordering::Relaxed);
+        first.map_or(Ok(missing), Err)
+    }
+
+    /// `false` if nothing is saved under `r`. The state is not held while
+    /// the OS store works: it may be asking the user, and locking must not
+    /// wait for that.
+    fn seal_one(&self, r: &CredentialRef) -> Result<bool, SecretError> {
+        let _writing = self.writing();
+        let Some(v) = self.inner.get(r)? else {
+            return Ok(false);
+        };
+        if !is_sealed(&v) {
+            let sealed = match &*self.state() {
+                State::Unlocked(key) => key.seal_secret(r, &v)?,
+                State::Off | State::Locked => return Err(SecretError::Locked),
+            };
+            self.inner.put(r, &sealed)?;
+        }
+        Ok(true)
     }
 
     /// Turns protection off: every listed secret is opened and stored plain.
@@ -256,6 +286,7 @@ impl VaultStore {
                 "portable mode keeps saved passwords sealed".into(),
             ));
         }
+        let _writing = self.writing();
         {
             let state = self.state();
             let State::Unlocked(key) = &*state else {
@@ -269,13 +300,14 @@ impl VaultStore {
                 }
             }
         }
-        self.set(State::Off);
+        self.reset();
         Ok(())
     }
 }
 
 impl SecretStore for VaultStore {
     fn put(&self, r: &CredentialRef, secret: &[u8]) -> Result<(), SecretError> {
+        let _writing = self.writing();
         match &*self.state() {
             State::Off if self.sealed_only => Err(SecretError::Unavailable(
                 "set a master password to save passwords in portable mode".into(),
@@ -300,6 +332,7 @@ impl SecretStore for VaultStore {
     }
 
     fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
+        let _writing = self.writing();
         self.inner.delete(r)
     }
 }
@@ -357,7 +390,8 @@ mod tests {
 
         let master = password();
         let (key, wrapped) = DataKey::create(&master, FAST).unwrap();
-        vault.protect(key, std::slice::from_ref(&a)).unwrap();
+        vault.unlock(key);
+        vault.seal_plain(std::slice::from_ref(&a)).unwrap();
         vault.put(&b, b"saved after").unwrap();
         // The OS store only sees sealed bytes.
         for r in [&a, &b] {
@@ -393,6 +427,90 @@ mod tests {
         key.seal_secret(r, v).unwrap()
     }
 
+    /// Refuses to write the entries in `refuse`; runs `on_get` after a read.
+    #[derive(Default)]
+    struct Flaky {
+        items: MemorySecretStore,
+        refuse: Mutex<Vec<CredentialRef>>,
+        on_get: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    }
+
+    impl SecretStore for Flaky {
+        fn put(&self, r: &CredentialRef, secret: &[u8]) -> Result<(), SecretError> {
+            if self.refuse.lock().unwrap().contains(r) {
+                return Err(SecretError::Platform("refused".into()));
+            }
+            self.items.put(r, secret)
+        }
+        fn get(&self, r: &CredentialRef) -> Result<Option<Zeroizing<Vec<u8>>>, SecretError> {
+            let v = self.items.get(r);
+            if let Some(f) = self.on_get.lock().unwrap().take() {
+                f();
+            }
+            v
+        }
+        fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
+            self.items.delete(r)
+        }
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_sealed_stays_readable_and_is_counted() {
+        let inner = Arc::new(Flaky::default());
+        let vault = VaultStore::new(inner.clone(), false);
+        let refs: Vec<_> = (0..4).map(|_| CredentialRef::generate().unwrap()).collect();
+        let secrets: Vec<_> = (0..3).map(|_| password()).collect();
+        for (r, s) in refs.iter().zip(&secrets) {
+            vault.put(r, s.as_bytes()).unwrap();
+        }
+        inner.refuse.lock().unwrap().push(refs[1].clone());
+        vault.unlock(DataKey::create(&password(), FAST).unwrap().0);
+        assert!(vault.seal_plain(&refs).is_err());
+        assert_eq!(vault.unsealed(), 1);
+        let sealed = |i: usize| is_sealed(&inner.get(&refs[i]).unwrap().unwrap());
+        assert_eq!([sealed(0), sealed(1), sealed(2)], [true, false, true]);
+        for (r, s) in refs.iter().zip(&secrets) {
+            assert_eq!(vault.get(r).unwrap().unwrap().as_slice(), s.as_bytes());
+        }
+
+        inner.refuse.lock().unwrap().clear();
+        assert_eq!(vault.seal_plain(&refs).unwrap(), [refs[3].clone()]);
+        assert_eq!(vault.unsealed(), 0);
+        assert!(sealed(1));
+        assert_eq!(
+            vault.get(&refs[1]).unwrap().unwrap().as_slice(),
+            secrets[1].as_bytes()
+        );
+    }
+
+    /// A password saved while its entry is being sealed is the one kept.
+    #[test]
+    fn sealing_does_not_undo_a_password_saved_meanwhile() {
+        let inner = Arc::new(Flaky::default());
+        let vault = Arc::new(VaultStore::new(inner.clone(), false));
+        let r = CredentialRef::generate().unwrap();
+        let (old, new) = (password(), password());
+        vault.put(&r, old.as_bytes()).unwrap();
+        vault.unlock(DataKey::create(&password(), FAST).unwrap().0);
+        let (done, saved) = std::sync::mpsc::channel();
+        *inner.on_get.lock().unwrap() = Some(Box::new({
+            let (vault, r, new) = (vault.clone(), r.clone(), new.clone());
+            move || {
+                std::thread::spawn(move || {
+                    vault.put(&r, new.as_bytes()).unwrap();
+                    done.send(()).unwrap();
+                });
+                // Time for the save to overtake, if nothing holds it back.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }));
+        vault.seal_plain(std::slice::from_ref(&r)).unwrap();
+        saved
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(vault.get(&r).unwrap().unwrap().as_slice(), new.as_bytes());
+    }
+
     #[test]
     fn sealed_only_refuses_plain_values() {
         let inner = Arc::new(MemorySecretStore::default());
@@ -403,7 +521,7 @@ mod tests {
             Err(SecretError::Unavailable(_))
         ));
         let (key, _) = DataKey::create(&password(), FAST).unwrap();
-        vault.protect(key, &[]).unwrap();
+        vault.unlock(key);
         vault.put(&r, b"x").unwrap();
         assert!(is_sealed(&inner.get(&r).unwrap().unwrap()));
         assert!(vault.unprotect(std::slice::from_ref(&r)).is_err());

@@ -3,7 +3,7 @@
 //! the same events, ack-based flow control and lifecycle.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -538,9 +538,13 @@ impl TerminalHub {
                 let data = data.to_vec();
                 blocking(move || {
                     let mut w = t.writer.lock().unwrap_or_else(|e| e.into_inner());
-                    w.write_all(&data)
-                        .and_then(|()| w.flush())
-                        .map_err(|e| AppError::Serial(e.to_string()))
+                    serial_console::write_input(
+                        &mut *w,
+                        &data,
+                        serial_console::WRITE_STALL,
+                        &|| t.cancel.is_cancelled(),
+                    )
+                    .map_err(|e| AppError::Serial(e.to_string()))
                 })
                 .await
             }

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed: typing could lag on switches and other slow devices.** SSH now
+  sends every key at once instead of letting the system hold it back until
+  the device confirmed the previous one. On serial consoles a key no longer
+  waits until the one before it has left the cable, and on Windows no
+  longer for a pending read. Keys typed while a connection is busy are sent
+  together, so they never queue up one by one.
+
 - **Security updates.** RSA keys are now handled by the stable `rsa` 0.10,
   which fixes the "Marvin" timing weakness in private-key operations. The
   SSH library (russh 0.66) also rejects a server whose host key or signature

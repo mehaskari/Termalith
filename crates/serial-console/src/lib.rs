@@ -2,8 +2,8 @@
 //! open port split into a reader (with a short timeout, so callers can stop
 //! promptly) and a writer.
 
-use std::io::{Read, Write};
-use std::time::Duration;
+use std::io::{ErrorKind, Read, Write};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -177,7 +177,95 @@ pub fn open(cfg: &SerialConfig) -> Result<(SerialReader, SerialWriter), SerialEr
     let writer = port
         .try_clone()
         .map_err(|e| SerialError::Other(e.to_string()))?;
+    #[cfg(windows)]
+    let port = PollingReader(port);
     Ok((Box::new(port), Box::new(writer)))
+}
+
+/// How long [`write_input`] waits for the line to take more data.
+pub const WRITE_STALL: Duration = Duration::from_secs(10);
+
+/// Hands typed or pasted `data` to the port and returns once the system
+/// has taken it. It does not wait until the bytes left the wire (`flush` is
+/// `tcdrain` / `FlushFileBuffers`): the next key press would wait too, and
+/// typing would lag. The port's short timeout is not an error here, as long
+/// as the line takes something within `stall` (long pastes at 9600 baud,
+/// flow control).
+pub fn write_input(
+    port: &mut dyn Write,
+    data: &[u8],
+    stall: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<()> {
+    let mut rest = data;
+    let mut progress = Instant::now();
+    while !rest.is_empty() {
+        if cancelled() {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
+        match port.write(rest) {
+            Ok(n) if n > 0 => {
+                rest = &rest[n..];
+                progress = Instant::now();
+                continue;
+            }
+            // Windows reports a write timeout as "0 bytes written".
+            Ok(_) => {}
+            Err(e) if is_retry(e.kind()) => {}
+            Err(e) => return Err(e),
+        }
+        if progress.elapsed() >= stall {
+            return Err(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "the serial line does not accept data (check flow control)",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
+}
+
+/// "Nothing yet, try again", as opposed to a failed or unplugged device.
+fn is_retry(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+    )
+}
+
+/// A port that can say how much is waiting to be read.
+#[cfg(any(windows, test))]
+trait Waiting: Read {
+    fn waiting(&mut self) -> std::io::Result<usize>;
+}
+
+#[cfg(windows)]
+impl Waiting for Box<dyn serialport::SerialPort> {
+    fn waiting(&mut self) -> std::io::Result<usize> {
+        Ok(self.bytes_to_read()? as usize)
+    }
+}
+
+/// Reads only when data is waiting. Windows runs the reads and writes of a
+/// (non-overlapped) port one after another, so a read that waits for input
+/// would hold back every key press until it times out.
+#[cfg(any(windows, test))]
+struct PollingReader<P>(P);
+
+#[cfg(any(windows, test))]
+impl<P: Waiting> Read for PollingReader<P> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let deadline = Instant::now() + READ_TIMEOUT;
+        loop {
+            if self.0.waiting()? > 0 {
+                return self.0.read(buf);
+            }
+            if Instant::now() >= deadline {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 fn map_open_error(path: &str, e: serialport::Error) -> SerialError {
@@ -247,6 +335,102 @@ mod tests {
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
+    }
+
+    /// A slow line: takes a few bytes per call and times out in between.
+    #[derive(Default)]
+    struct SlowPort {
+        got: Vec<u8>,
+        calls: usize,
+        stuck: bool,
+    }
+
+    impl Write for SlowPort {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            if self.stuck {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            match self.calls % 4 {
+                1 => Err(ErrorKind::TimedOut.into()),
+                2 => Err(ErrorKind::WouldBlock.into()),
+                3 => Ok(0),
+                _ => {
+                    let n = buf.len().min(7);
+                    self.got.extend_from_slice(&buf[..n]);
+                    Ok(n)
+                }
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            panic!("waiting for the wire makes typing lag");
+        }
+    }
+
+    #[test]
+    fn input_survives_timeouts_whole_and_never_waits_for_the_wire() {
+        let data: Vec<u8> = (0..200u8).collect();
+        let mut port = SlowPort::default();
+        write_input(&mut port, &data, WRITE_STALL, &|| false).unwrap();
+        assert_eq!(port.got, data, "nothing lost or repeated");
+    }
+
+    #[test]
+    fn a_held_line_ends_in_an_error_and_closing_stops_at_once() {
+        let mut port = SlowPort {
+            stuck: true,
+            ..Default::default()
+        };
+        let e = write_input(&mut port, b"x", Duration::from_millis(20), &|| false).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::TimedOut);
+        let e = write_input(&mut port, b"x", WRITE_STALL, &|| true).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::ConnectionAborted);
+    }
+
+    /// Fails the test if it is read while nothing is waiting.
+    struct Device {
+        polls_until_data: usize,
+        unplugged: bool,
+    }
+
+    impl Read for Device {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            assert_eq!(
+                self.polls_until_data, 0,
+                "a blocking read holds writes back"
+            );
+            buf[0] = b'#';
+            Ok(1)
+        }
+    }
+
+    impl Waiting for Device {
+        fn waiting(&mut self) -> std::io::Result<usize> {
+            if self.unplugged {
+                return Err(ErrorKind::BrokenPipe.into());
+            }
+            if self.polls_until_data > 0 {
+                self.polls_until_data -= 1;
+                return Ok(0);
+            }
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn polling_reader_reads_only_waiting_data_and_reports_an_unplugged_port() {
+        let device = |polls_until_data, unplugged| {
+            PollingReader(Device {
+                polls_until_data,
+                unplugged,
+            })
+        };
+        let mut buf = [0u8; 8];
+        assert_eq!(device(3, false).read(&mut buf).unwrap(), 1);
+        let quiet = device(usize::MAX, false).read(&mut buf).unwrap_err();
+        assert_eq!(quiet.kind(), ErrorKind::TimedOut, "no data yet");
+        let gone = device(0, true).read(&mut buf).unwrap_err();
+        assert_eq!(gone.kind(), ErrorKind::BrokenPipe);
     }
 
     #[test]

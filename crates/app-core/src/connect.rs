@@ -18,7 +18,8 @@ use zeroize::Zeroizing;
 
 use crate::remote_files::ftp_error;
 use crate::sessions::{
-    AuthMethod, MAX_JUMP_DEPTH, SessionId, SessionInput, SessionProtocol, SessionStore,
+    AuthMethod, MAX_JUMP_DEPTH, SessionId, SessionInput, SessionProtocol, SessionRecord,
+    SessionStore,
 };
 use crate::{AppError, CertificateCheck, FTPS_CERT_ALGORITHM, PromptBroker};
 
@@ -340,33 +341,33 @@ impl Connector {
         if rec.input.protocol != SessionProtocol::Ssh {
             return Err(AppError::invalid("session", "not an SSH session"));
         }
-        // Another user than the saved one: the saved password belongs to
-        // the saved user, so it is neither used nor replaced (unless the new
-        // name is kept on the session).
-        let mut own_user = true;
-        let mut keep_user = None;
+        // Another user than the saved one, and whether to keep the name.
+        let mut other_user = None;
         if let Some(login) = login_as {
             let name = login.username.trim().to_owned();
             if name != rec.input.username {
-                own_user = login.remember;
                 rec.input.username = name;
                 rec.input.validate()?;
-                if login.remember {
-                    keep_user = Some(rec.input.username.clone());
-                }
+                other_user = Some(login.remember);
             }
         }
         if rec.input.username.is_empty() {
             return Err(AppError::UsernameRequired);
         }
         let (typed, save) = match secret {
-            PasswordInput::Provided { secret, save } => (Some(secret), save && own_user),
+            PasswordInput::Provided { secret, save } => {
+                (Some(secret), save && other_user != Some(false))
+            }
             PasswordInput::None => (None, false),
         };
-        let credential = if own_user {
-            rec.credential.clone()
-        } else {
+        // A saved password (this session's or a shared credential's)
+        // belongs to the saved user: never tried for another one. A key's
+        // passphrase belongs to the key.
+        let password_login = matches!(rec.input.auth, AuthMethod::Password);
+        let credential = if password_login && other_user.is_some() {
             None
+        } else {
+            rec.credential.clone()
         };
         let used_saved = typed.is_none() && credential.is_some();
         let secret = match typed.clone() {
@@ -391,10 +392,16 @@ impl Connector {
         let mut save_error = None;
         // Like a password: kept only once a login worked, and first, so a
         // saved password belongs to the saved user.
-        if let Some(user) = keep_user
-            && let Err(e) = self.sessions.set_username(id, &user)
-        {
-            save_error = Some(format!("the user name was not saved: {e}"));
+        let mut credential = credential;
+        if other_user == Some(true) {
+            match self
+                .keep_user(id, &rec.input.username, password_login)
+                .await
+            {
+                Ok(()) if password_login => credential = None,
+                Ok(()) => {}
+                Err(e) => save_error = Some(format!("the user name was not saved: {e}")),
+            }
         }
         if save_error.is_none() {
             save_error = self.remember(id, credential, typed, save).await;
@@ -407,16 +414,32 @@ impl Connector {
                 .get_or_insert_with(|| format!("the legacy algorithms choice was not saved: {e}"));
         }
         // Another user for this connection only: the tab says who.
-        let label = if own_user {
-            rec.input.name.clone()
-        } else {
+        let label = if other_user == Some(false) {
             format!("{}@{}", rec.input.username, rec.input.name)
+        } else {
+            rec.input.name.clone()
         };
         Ok(Connected {
             session: Arc::new(session),
             label,
             save_error,
         })
+    }
+
+    /// Makes `user` the session's own user name. The password saved for the
+    /// user before is deleted (`password_login`); a shared credential the
+    /// session used stays as it is, for the other sessions.
+    async fn keep_user(
+        &self,
+        id: &SessionId,
+        user: &str,
+        password_login: bool,
+    ) -> Result<(), AppError> {
+        self.sessions.set_username(id, user)?;
+        if password_login {
+            self.forget_secret(id).await?;
+        }
+        Ok(())
     }
 
     async fn dial(
@@ -543,6 +566,41 @@ impl Connector {
             .await
             .map_err(|e| AppError::Db(e.to_string()))??;
         Ok(bytes.map(|b| Zeroizing::new(String::from_utf8_lossy(&b).into_owned())))
+    }
+
+    /// Creates (`id` is `None`) or changes a shared credential. An empty
+    /// or missing `password` keeps the saved one, unless `clear_password`.
+    /// A new credential whose password cannot be saved is not kept, so
+    /// saving again does not fail on its own name.
+    pub async fn save_credential(
+        &self,
+        id: Option<crate::CredentialId>,
+        name: &str,
+        username: &str,
+        password: Option<Zeroizing<String>>,
+        clear_password: bool,
+    ) -> Result<crate::CredentialId, AppError> {
+        let password = password.filter(|p| !p.is_empty());
+        let change = password.is_some() || clear_password;
+        match id {
+            Some(id) => {
+                self.sessions.update_credential(&id, name, username)?;
+                if change {
+                    self.set_credential_password(&id, password).await?;
+                }
+                Ok(id)
+            }
+            None => {
+                let (id, _) = self.sessions.create_credential(name, username)?;
+                if password.is_some()
+                    && let Err(e) = self.set_credential_password(&id, password).await
+                {
+                    self.delete_credential(&id).await?;
+                    return Err(e);
+                }
+                Ok(id)
+            }
+        }
     }
 
     /// Saves (or with `None` removes) the password of shared credential
@@ -676,17 +734,29 @@ impl Connector {
         Ok(self.known_hosts.remove(host.trim(), port)?)
     }
 
-    /// Forgets the saved secret of a session.
+    /// Forgets the session's own saved secret. A shared credential's
+    /// password is changed or removed in the Credentials dialog only.
     pub async fn forget_secret(&self, id: &SessionId) -> Result<(), AppError> {
-        let rec = self.sessions.get_for_connect(id)?;
-        if let Some(cred) = rec.credential {
-            let secrets = Arc::clone(&self.secrets);
-            tokio::task::spawn_blocking(move || secrets.delete(&cred))
-                .await
-                .map_err(|e| AppError::Db(e.to_string()))??;
+        if let Some(cred) = self.sessions.get(id)?.credential {
+            self.delete_secret(cred).await?;
             self.sessions.set_credential(id, None)?;
         }
         Ok(())
+    }
+
+    /// Saves changes to a session. After a change of the login method its
+    /// old saved secret no longer applies and is deleted.
+    pub async fn update_session(
+        &self,
+        id: &SessionId,
+        input: &SessionInput,
+    ) -> Result<SessionRecord, AppError> {
+        let (record, stale) = self.sessions.update(id, input)?;
+        if let Some(cred) = stale {
+            // The session no longer refers to it: a leftover is clutter.
+            let _ = self.delete_secret(cred).await;
+        }
+        Ok(record)
     }
 }
 

@@ -217,16 +217,35 @@ impl VaultStore {
     }
 
     /// Turns protection on: every listed secret is read and sealed.
+    /// Protection is on afterwards even if one failed (the first error is
+    /// returned): some may be sealed already, and need the key.
     pub fn protect(&self, key: DataKey, refs: &[CredentialRef]) -> Result<(), SecretError> {
+        self.unlock(key);
+        self.seal_plain(refs)
+    }
+
+    /// Seals the listed secrets that are still stored plain. Needs the
+    /// store unlocked.
+    pub fn seal_plain(&self, refs: &[CredentialRef]) -> Result<(), SecretError> {
+        let state = self.state();
+        let State::Unlocked(key) = &*state else {
+            return Err(SecretError::Locked);
+        };
+        let mut first = Ok(());
         for r in refs {
-            if let Some(v) = self.inner.get(r)?
-                && !is_sealed(&v)
-            {
-                self.inner.put(r, &key.seal_secret(r, &v)?)?;
+            let sealed = (|| {
+                if let Some(v) = self.inner.get(r)?
+                    && !is_sealed(&v)
+                {
+                    self.inner.put(r, &key.seal_secret(r, &v)?)?;
+                }
+                Ok(())
+            })();
+            if first.is_ok() {
+                first = sealed;
             }
         }
-        self.unlock(key);
-        Ok(())
+        first
     }
 
     /// Turns protection off: every listed secret is opened and stored plain.

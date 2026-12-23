@@ -37,12 +37,14 @@ Click **+** next to *Sessions*.
 
 ![The New session dialog](../assets/screenshots/session-dialog.png){ width="440" }
 
-1. **Type:** *SSH* (the other types are RDP, VNC, Telnet, FTPS, FTP and
-   S3).
+1. **Type:** *SSH* (the other types are RDP, VNC, Telnet, FTPS, FTP, S3
+   and Serial).
 2. **Name:** anything you like, e.g. `web-01`.
 3. **Host** and **Port:** the server's name or IP address; the port is 22
    for SSH unless your server uses another one.
-4. **Username:** your account on the server.
+4. **Username:** your account on the server. Leave it empty to be asked
+   each time you connect. **Credential** can stay on *None*; it is for
+   [one login shared by many sessions](sessions.md#shared-credentials).
 5. **Authentication:** *Password*, *Private key file* (enter its full path, e.g.
    `/Users/you/.ssh/id_ed25519`) or *SSH agent*. See [SSH → Logging in](ssh.md#logging-in).
 6. Optional: a **Folder** (`Production/Web` makes nested folders) and
@@ -50,8 +52,8 @@ Click **+** next to *Sessions*.
 7. **Save.** The session appears in the list.
 
 Everything else is optional and folded away under **Connection options**
-(jump host, files only, Mosh, run after login, forwarding, old algorithms)
-and **Look** (icon, colors, font); see [SSH](ssh.md) and
+(keepalive, proxy, jump host, files only, Mosh, run after login, forwarding,
+old algorithms) and **Look: icon, colors and font**; see [SSH](ssh.md) and
 [Sessions](sessions.md).
 
 ## 3. Connect and confirm the host key
@@ -102,7 +104,7 @@ You now have a terminal on the server.
 ## Next steps
 
 - Bring in your existing sessions:
-  [Import from MobaXterm or `~/.ssh/config`](sessions.md#import-and-export).
+  [import from MobaXterm, PuTTY, FileZilla or `~/.ssh/config`](sessions.md#import-and-export).
 - Organize them with folders, favorites and tags: [Sessions](sessions.md).
 - Work in several servers at once: [Terminals](terminals.md).
 - Protect saved passwords with a master password:

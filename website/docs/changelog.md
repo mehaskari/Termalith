@@ -15,6 +15,18 @@
   for someone else.
 - **Fixed:** a new credential whose password could not be saved stayed in the
   list, so saving it again failed with "already used".
+- **Fixed: importing a Termalith export lost sessions** whose name was also
+  used in another folder. Only a session with the same name in the same folder
+  is skipped now.
+- **Fixed:** an export containing an S3 or Telnet session whose user name comes
+  from a shared credential could not be imported at all.
+- **Fixed:** on Windows in languages other than English, a serial port used by
+  another program was reported as missing.
+
+- **Documentation:** the user guide, website and README are checked against
+  the app and completed: more troubleshooting (serial consoles included),
+  backup and moving to another computer, what is stored where, and the 0.8
+  features. New: `CONTRIBUTING.md` and a security policy on GitHub.
 
 ## 0.8.1 (2026-12-23)
 

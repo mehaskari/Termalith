@@ -602,7 +602,7 @@ fn a_repeated_name_does_not_change_the_first_sessions_way() {
 
 #[test]
 fn a_key_path_of_another_system_does_not_refuse_the_file() {
-    let store = SessionStore::in_memory().unwrap();
+    let store = SessionStore::open_in_memory().unwrap();
     let entry = |name: &str, path: &str| {
         json!({ "name": name, "protocol": "ssh", "host": "h", "port": 22, "username": "u",
                 "auth": { "kind": "keyFile", "path": path } })

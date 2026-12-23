@@ -137,11 +137,23 @@ pub fn parse_ssh_config(text: &str, home: &Path, default_user: &str) -> Vec<Impo
     global_warnings.dedup();
 
     let mut aliases: Vec<String> = Vec::new();
-    for b in &blocks[1..] {
+    // Which blocks can match an alias: those that name it and those with a
+    // wildcard. Trying every block for every alias takes seconds on files
+    // with thousands of hosts.
+    let mut naming: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut wildcard = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
         for p in &b.patterns {
-            if is_concrete(p) && !aliases.iter().any(|a| a.eq_ignore_ascii_case(p)) {
-                aliases.push(p.clone());
+            if is_concrete(p) {
+                let named = naming.entry(p.to_ascii_lowercase()).or_default();
+                if named.is_empty() {
+                    aliases.push(p.clone());
+                }
+                named.push(i);
             }
+        }
+        if !b.patterns.iter().all(|p| is_concrete(p)) {
+            wildcard.push(i);
         }
     }
 
@@ -151,7 +163,15 @@ pub fn parse_ssh_config(text: &str, home: &Path, default_user: &str) -> Vec<Impo
             // First value wins, across all blocks that match, in file order.
             let mut opts: HashMap<String, String> = HashMap::new();
             let mut warnings = global_warnings.clone();
-            for b in blocks.iter().filter(|b| block_matches(&b.patterns, &alias)) {
+            let mut candidates = naming[&alias.to_ascii_lowercase()].clone();
+            candidates.extend(&wildcard);
+            candidates.sort_unstable();
+            candidates.dedup();
+            for b in candidates
+                .into_iter()
+                .map(|i| &blocks[i])
+                .filter(|b| block_matches(&b.patterns, &alias))
+            {
                 for (k, v) in &b.options {
                     if UNSUPPORTED.contains(&k.as_str()) {
                         let w = format!("{k} is not supported yet and was not imported");
@@ -494,6 +514,32 @@ Match host foo
         let jump = all.iter().find(|s| s.input.name == "jump").unwrap();
         let app = all.iter().find(|s| s.input.name == "app").unwrap();
         assert_eq!(app.input.jump_via.as_ref(), Some(&jump.id));
+    }
+
+    #[test]
+    fn blocks_apply_in_file_order_whether_they_name_the_host_or_match_it() {
+        let text = "Port 2001\nHost WEB\n User first\nHost w* !web2\n User second\n HostName %h.lan\n\
+                    Host web web2 web\n User third\n HostName other\nHost *\n ForwardAgent yes\n";
+        let c = parse_ssh_config(text, &home(), "me");
+        let seen: Vec<_> = c
+            .iter()
+            .map(|c| {
+                (
+                    c.alias.as_str(),
+                    c.input.username.as_str(),
+                    c.input.host.as_str(),
+                )
+            })
+            .collect();
+        // First value wins; a repeated name in other case is one host.
+        assert_eq!(
+            seen,
+            [("WEB", "first", "WEB.lan"), ("web2", "third", "other")]
+        );
+        assert!(
+            c.iter()
+                .all(|c| c.input.port == 2001 && c.input.forward_agent)
+        );
     }
 
     #[test]

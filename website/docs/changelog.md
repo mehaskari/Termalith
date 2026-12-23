@@ -14,8 +14,9 @@
   only that session. *Connect as…* another user never tries a password saved
   for someone else.
 - **Security: a saved password stays with its server.** If a shared session
-  file changes a session's address, port, protocol or kind of login, the saved
-  password is deleted and asked again, instead of being sent to the new place.
+  file changes a session's address, port, protocol, kind of login or jump host,
+  the saved password is deleted and asked again, instead of being sent to the
+  new place.
 - **Security: safer file servers.** An HTTP share without a login answers only
   to its IP address or a local computer name, so a web page cannot reach it
   through your browser. After five wrong logins HTTP and FTP make that address

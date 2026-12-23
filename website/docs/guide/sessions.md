@@ -186,8 +186,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   be read keeps the last list and Settings shows why.
 - Export files never contain passwords. A password you save for a shared
   session stays on your computer and is kept when the file is read again. If
-  the file changes the session's address, port, protocol or kind of login,
-  Termalith asks for the password again. Favorites are always kept.
+  the file changes the session's address, port, protocol, kind of login or
+  jump host, Termalith asks for the password again. Favorites are always kept.
 - Only `https://` addresses are accepted, so the list cannot be changed on
   the way; up to 10 files or addresses. **Remove** drops the source, its
   sessions and their saved passwords.

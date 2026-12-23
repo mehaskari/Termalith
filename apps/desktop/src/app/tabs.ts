@@ -95,12 +95,20 @@ export function patched(tabs: Tab[], key: number, patch: Partial<Tab>): Tab[] {
   return tabs.map((x) => (x === t ? { ...x, ...patch } : x));
 }
 
-/** Tabs opened since `before` (keys), moved to `index`: a reconnected tab keeps its place. */
-export function placeNew(tabs: Tab[], before: Set<number>, index: number): Tab[] {
-  const added = tabs.filter((t) => !before.has(t.key));
-  if (added.length === 0 || index < 0) return tabs;
-  const rest = tabs.filter((t) => before.has(t.key));
-  return [...rest.slice(0, index), ...added, ...rest.slice(index)];
+/**
+ * Puts the tabs numbered `first` up to (not including) `end` in the place of
+ * tab `old`, which goes: a reconnected tab keeps its place. By number, as
+ * several tabs can reconnect at once, before any of them is drawn.
+ */
+export function replaceTab(tabs: Tab[], old: number, first: number, end: number): Tab[] {
+  const isNew = (t: Tab) => t.key >= first && t.key < end;
+  const added = tabs.filter(isNew);
+  return tabs.filter((t) => !isNew(t)).flatMap((t) => (t.key === old ? added : [t]));
+}
+
+/** The tab in front after `old` reconnected as `now`; unless `show`, the one in use stays. */
+export function frontAfterReconnect(inUse: number | null, old: number, now: number, show: boolean): number | null {
+  return show || inUse === old || inUse === null ? now : inUse;
 }
 
 /** The best link state of each saved session that has open tabs. */
@@ -239,13 +247,18 @@ export function useTabs() {
   const reconnectTab = useCallback(
     (t: Tab, show: boolean) => {
       if (!t.reconnect) return;
-      const before = new Set(tabsRef.current.map((x) => x.key));
-      const index = tabsRef.current.findIndex((x) => x.key === t.key);
+      const first = nextKey.current;
       const inUse = activeRef.current;
-      closeTab(t.key);
       t.reconnect();
-      setTabs((ts) => placeNew(ts, before, index));
-      if (!show && inUse !== t.key) setActive(inUse);
+      const end = nextKey.current;
+      if (end === first) {
+        closeTab(t.key);
+        return;
+      }
+      setTabs((ts) => replaceTab(ts, t.key, first, end));
+      // Written now: the next tab to reconnect may come before a render.
+      activeRef.current = frontAfterReconnect(inUse, t.key, end - 1, show);
+      setActive(activeRef.current);
     },
     [closeTab],
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OPEN_WITHOUT_ASKING, asksBeforeOpening } from "./bulkOpen";
-import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, patched, placeNew, sameLinks, sessionLinks, splitOpener } from "./tabs";
+import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, frontAfterReconnect, patched, replaceTab, sameLinks, sessionLinks, splitOpener } from "./tabs";
 
 const tab = (key: number, patch: Partial<Tab> = {}): Tab => ({
   key,
@@ -76,10 +76,24 @@ describe("tab updates", () => {
   });
 
   it("put a reconnected tab where the old one was", () => {
-    const before = new Set([1, 2, 3]);
-    expect(keys(placeNew([tab(1), tab(3), tab(4)], before, 1))).toEqual([1, 4, 3]);
-    const same = [tab(1), tab(3)];
-    expect(placeNew(same, before, 1)).toBe(same);
+    expect(keys(replaceTab([tab(1), tab(2), tab(3), tab(4)], 2, 4, 5))).toEqual([1, 4, 3]);
+  });
+
+  it("keep every place and the front tab when several reconnect at once", () => {
+    // Tabs 1 and 3 dropped together; 1 was in use. They come back as 4 and 5.
+    let tabs = [tab(1), tab(2), tab(3)];
+    let front: number | null = 1;
+    for (const [old, now] of [
+      [1, 4],
+      [3, 5],
+    ] as const) {
+      tabs = replaceTab([...tabs, tab(now)], old, now, now + 1);
+      front = frontAfterReconnect(front, old, now, false);
+    }
+    expect(keys(tabs)).toEqual([4, 2, 5]);
+    expect(front).toBe(4);
+    // Reconnected by hand, the tab comes to the front.
+    expect(frontAfterReconnect(2, 3, 5, true)).toBe(5);
   });
 });
 

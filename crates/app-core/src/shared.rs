@@ -13,8 +13,8 @@ use serde::Serialize;
 use crate::AppError;
 use crate::folders::normalize_folder;
 use crate::sessions::{
-    Icon, S3Options, SerialOptions, SessionId, SessionStore, appearance_json, auth_columns, now,
-    tags_json,
+    Icon, MAX_JUMP_DEPTH, S3Options, SerialOptions, SessionId, SessionStore, appearance_json,
+    auth_columns, now, tags_json,
 };
 use crate::settings::{MAX_IMPORT_BYTES, parse_export};
 
@@ -156,6 +156,10 @@ impl SessionStore {
             let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.collect::<Result<_, _>>()?
         };
+        let routes = existing
+            .iter()
+            .map(|(sid, _)| Ok((sid.clone(), route(&tx, sid)?)))
+            .collect::<Result<Vec<_>, AppError>>()?;
         let mut kept: Vec<(String, String)> = Vec::new();
         let t = now();
         for (input, _) in &mut entries {
@@ -183,9 +187,7 @@ impl SessionStore {
                          key_path = ?7, folder = ?8, updated_at = ?9, jump_session_id = NULL, protocol = ?10,
                          domain = ?11, tags = ?12, forward_agent = ?13, x11_forward = ?14,
                          startup_command = ?15, files_only = ?16, mosh = ?17, appearance = ?18, icon = ?19, s3 = ?20, legacy_ssh = ?21, telnet_login = ?22, implicit_tls = ?23,
-                         serial = ?24, keepalive_seconds = ?25, direct = ?26,
-                         credential_ref = CASE WHEN protocol = ?10 AND host = ?3 COLLATE NOCASE
-                            AND port = ?4 AND auth_kind = ?6 THEN credential_ref END
+                         serial = ?24, keepalive_seconds = ?25, direct = ?26
                          WHERE id = ?1",
                         params![
                             sid, input.name.trim(), input.host.trim(), input.port, input.username,
@@ -243,6 +245,15 @@ impl SessionStore {
                 tx.execute("DELETE FROM sessions WHERE id = ?1", [sid])?;
             }
         }
+        // The jump hosts count too: Telnet passwords can be read on each.
+        for (sid, before) in &routes {
+            if route(&tx, sid)? != *before {
+                tx.execute(
+                    "UPDATE sessions SET credential_ref = NULL WHERE id = ?1",
+                    [sid],
+                )?;
+            }
+        }
         tx.execute(
             "UPDATE shared_sources SET synced_at = ?2, last_error = NULL WHERE id = ?1",
             params![id, t],
@@ -287,6 +298,40 @@ pub struct Applied {
     pub sessions: usize,
     /// Saved passwords of sessions that are gone or lead elsewhere now.
     pub unused: Vec<CredentialRef>,
+}
+
+/// Where a session's password goes: its kind of login, then protocol, host
+/// and port of the session and of each jump host on the way.
+fn route(conn: &rusqlite::Connection, id: &str) -> Result<Vec<String>, AppError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT auth_kind, protocol, lower(host), port, s3, jump_session_id FROM sessions WHERE id = ?1",
+    )?;
+    let mut out = Vec::new();
+    let mut next = Some(id.to_owned());
+    // One entry for the login, one for the session, then its jump hosts.
+    while let Some(id) = next.take().filter(|_| out.len() < MAX_JUMP_DEPTH + 2) {
+        let hop = stmt
+            .query_row([&id], |r| {
+                let unencrypted = S3Options::from_json(r.get(4)?).is_some_and(|o| !o.https);
+                let place = format!(
+                    "{} {} {} {unencrypted}",
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, u16>(3)?,
+                );
+                Ok((r.get::<_, String>(0)?, place, r.get(5)?))
+            })
+            .optional()?;
+        let Some((login, place, jump)) = hop else {
+            break;
+        };
+        if out.is_empty() {
+            out.push(login);
+        }
+        out.push(place);
+        next = jump;
+    }
+    Ok(out)
 }
 
 /// The saved secrets of a source's sessions.
@@ -422,10 +467,50 @@ mod tests {
                 r#""protocol":"telnet","telnetLogin":true,"username""#,
             ),
             (r#""username""#, r#""protocol":"ftp","username""#),
+            (r#"{"kind":"password"}"#, r#"{"kind":"agent"}"#),
         ] {
             let changed = base.replace(from, to);
             assert_ne!(changed, base);
             assert!(!saved(&changed), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_saved_password_never_takes_another_way_to_its_server() {
+        let direct = WEB
+            .replace(r#"{"kind":"agent"}"#, r#"{"kind":"password"}"#)
+            .replace(r#""username""#, r#""protocol":"telnet","username""#);
+        let through = |jump: &str| {
+            let via = direct.replace(
+                r#""folder":"Prod"}"#,
+                r#""folder":"Prod","jumpVia":"bastion"}"#,
+            );
+            assert_ne!(via, direct);
+            file(&format!("{via},{jump}"))
+        };
+        let plain = file(&format!("{direct},{JUMP}"));
+        let moved = JUMP.replace("10.0.0.1", "203.0.113.9");
+        for (before, after, stays) in [
+            (&through(JUMP), &through(JUMP), true),
+            // A jump host added, removed, or moved elsewhere.
+            (&plain, &through(JUMP), false),
+            (&through(JUMP), &plain, false),
+            (&through(JUMP), &through(&moved), false),
+        ] {
+            let store = SessionStore::open_in_memory().unwrap();
+            let src = store
+                .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+                .unwrap();
+            store.apply_shared(&src, before).unwrap();
+            let web = || {
+                let all = store.list().unwrap();
+                all.into_iter().find(|s| s.input.name == "web-01").unwrap()
+            };
+            let cred = CredentialRef::generate().unwrap();
+            store.set_credential(&web().id, Some(&cred)).unwrap();
+            let unused = store.apply_shared(&src, after).unwrap().unused;
+            assert_eq!(web().credential.is_some(), stays);
+            assert_eq!(unused, if stays { vec![] } else { vec![cred] });
         }
     }
 

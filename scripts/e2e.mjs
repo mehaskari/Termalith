@@ -13,6 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
 import { inflateSync } from "node:zlib";
 
 const [bin, nativeDriver] = process.argv.slice(2);
@@ -227,7 +228,7 @@ try {
   await step("output is drawn", async () => {
     const before = ink(await screenshot("2-before-output"));
     const line = "#".repeat(60);
-    await terminal((windows ? `1..20 | % { "${line}" }` : `for i in $(seq 20); do echo '${line}'; done`) + ENTER);
+    await terminal((windows ? `cmd /c "for /L %i in (1,1,20) do @echo ${line}"` : `for i in $(seq 20); do echo '${line}'; done`) + ENTER);
     await sleep(2000);
     const after = ink(await screenshot("3-after-output"));
     console.log(`     drawn pixels: ${(before * 100).toFixed(1)} % -> ${(after * 100).toFixed(1)} %`);
@@ -237,8 +238,9 @@ try {
   await step("the shell follows the window size", async () => {
     const columns = async (name) => {
       const file = join(home, `${name}.txt`);
-      await terminal((windows ? `[Console]::WindowWidth > ${quote(file)}` : `stty size | cut -d' ' -f2 > ${quote(file)}`) + ENTER);
-      return Number(await answer(file));
+      await terminal((windows ? `cmd /c "mode con" > ${quote(file)}` : `stty size | cut -d' ' -f2 > ${quote(file)}`) + ENTER);
+      // Windows prints a table: "Columns:  120".
+      return Number(/(?:Columns:\s*)?(\d+)\s*$/m.exec((await answer(file)).replace(/^(?!.*Columns).*:.*$/gm, ""))?.[1]);
     };
     await cmd("POST", "/window/rect", { width: 1000, height: 700 });
     await sleep(1500);
@@ -260,6 +262,20 @@ try {
     await gone("//dialog");
     await until("the theme", async () => (await theme()) === chosen);
     await screenshot("4-other-theme");
+  });
+
+  // Portable mode saves server passwords only under a master password.
+  const master = randomBytes(12).toString("hex");
+  await step("a master password is set", async () => {
+    await click(labelled("Settings"));
+    await click('//nav[@aria-label="Settings sections"]//button[contains(normalize-space(), "Security")]');
+    await click(button("Set master password…"));
+    await type(field("New master password"), master);
+    await type(field("Repeat it"), master);
+    await click(`//dialog${button("Set")}`);
+    await find(button("Lock now"));
+    await click(`//dialog${button("Cancel")}`);
+    await gone("//dialog");
   });
 
   const { TERMALITH_TEST_SSH_HOST: host, TERMALITH_TEST_SSH_PORT: port, TERMALITH_TEST_SSH_USER: user, TERMALITH_TEST_SSH_PASSWORD: password } = process.env;
@@ -295,6 +311,9 @@ try {
   await step("settings and sessions survive a restart", async () => {
     await stop();
     await start();
+    await type(field("Master password"), master);
+    await click(`//dialog${button("Unlock")}`);
+    await gone("//dialog");
     await until("the saved theme", async () => (await theme()) === chosen);
     if (host) {
       // Neither the host key nor the password is asked again.

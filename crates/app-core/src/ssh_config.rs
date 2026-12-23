@@ -7,13 +7,14 @@
 //! connection behaves (ProxyJump, ProxyCommand, Match, Include, …) is
 //! reported as a warning instead of being silently ignored.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::AppError;
-use crate::sessions::{AuthMethod, SessionInput, SessionProtocol, SessionStore};
+use crate::sessions::{AuthMethod, SessionId, SessionInput, SessionProtocol, SessionStore};
 
 /// Folder imported sessions are placed in.
 pub const IMPORT_FOLDER: &str = "SSH config";
@@ -289,44 +290,69 @@ pub fn import_candidates(
             .join("/");
         (name.to_lowercase(), folder)
     };
-    let existing: Vec<(String, String)> = store
-        .list()?
-        .into_iter()
-        .map(|s| key(&s.input.name, s.input.folder.as_deref()))
-        .collect();
-    let mut report = ImportReport::default();
-    let mut created = Vec::new();
-    for c in candidates {
-        if !selected.is_empty() && !selected.iter().any(|s| s == &c.alias) {
-            continue;
-        }
-        if existing.contains(&key(&c.input.name, c.input.folder.as_deref())) {
-            report.skipped.push(c.alias.clone());
-            continue;
-        }
-        let rec = store.create(&c.input)?;
-        report.created.push(c.alias.clone());
-        created.push((rec, c));
-    }
-    // Second pass: link jump hosts by session name (imported or existing).
-    let by_name = store.list()?;
-    for (rec, c) in created {
-        let Some(jump) = &c.jump_alias else { continue };
-        match by_name
-            .iter()
-            .find(|s| s.input.name.eq_ignore_ascii_case(jump))
-        {
-            Some(j) if j.id != rec.id => {
-                let mut input = rec.input.clone();
-                input.jump_via = Some(j.id.clone());
-                store.update(&rec.id, &input)?;
+    let selected: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    // One transaction: a problem leaves no half import, and thousands of
+    // sessions are written to disk once instead of one by one.
+    store.transaction(|conn| {
+        let existing: HashSet<(String, String)> = SessionStore::list_on(conn)?
+            .into_iter()
+            .map(|s| key(&s.input.name, s.input.folder.as_deref()))
+            .collect();
+        let mut report = ImportReport::default();
+        let mut created = Vec::new();
+        for c in candidates {
+            if !selected.is_empty() && !selected.contains(c.alias.as_str()) {
+                continue;
             }
-            _ => report
-                .unresolved_jumps
-                .push(format!("{} -> {jump}", c.alias)),
+            if existing.contains(&key(&c.input.name, c.input.folder.as_deref())) {
+                report.skipped.push(c.alias.clone());
+                continue;
+            }
+            let id = SessionStore::create_on(conn, &c.input).map_err(|e| match e {
+                AppError::Invalid { .. } => {
+                    AppError::invalid("import", format!("{}: {e}", c.alias))
+                }
+                e => e,
+            })?;
+            report.created.push(c.alias.clone());
+            created.push((id, c));
         }
+        // Second pass: link jump hosts by session name (imported or existing).
+        if created.iter().any(|(_, c)| c.jump_alias.is_some()) {
+            let mut by_name = HashMap::new();
+            for s in SessionStore::list_on(conn)? {
+                by_name
+                    .entry(s.input.name.to_ascii_lowercase())
+                    .or_insert(s.id);
+            }
+            for (id, c) in created {
+                let Some(jump) = &c.jump_alias else { continue };
+                let found = by_name.get(&jump.to_ascii_lowercase());
+                if !link_jump(conn, &id, found)? {
+                    report
+                        .unresolved_jumps
+                        .push(format!("{} -> {jump}", c.alias));
+                }
+            }
+        }
+        Ok(report)
+    })
+}
+
+/// Connects imported session `id` through `jump`. False when that is not
+/// possible: no such session, not an SSH session, itself, or a loop. That is
+/// reported; it does not undo the import.
+pub(crate) fn link_jump(
+    conn: &Connection,
+    id: &SessionId,
+    jump: Option<&SessionId>,
+) -> Result<bool, AppError> {
+    let Some(jump) = jump else { return Ok(false) };
+    match SessionStore::link_jump_on(conn, id, jump) {
+        Ok(()) => Ok(true),
+        Err(AppError::Invalid { .. }) => Ok(false),
+        Err(e) => Err(e),
     }
-    Ok(report)
 }
 
 #[cfg(test)]
@@ -468,6 +494,34 @@ Match host foo
         let jump = all.iter().find(|s| s.input.name == "jump").unwrap();
         let app = all.iter().find(|s| s.input.name == "app").unwrap();
         assert_eq!(app.input.jump_via.as_ref(), Some(&jump.id));
+    }
+
+    #[test]
+    fn a_jump_host_loop_is_reported_and_does_not_stop_the_import() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let text = "Host a\n ProxyJump B\nHost b\n ProxyJump a\nHost self\n ProxyJump self\nHost last\n ProxyJump a\n";
+        let c = parse_ssh_config(text, &home(), "me");
+        let r = import_candidates(&store, &c, &[]).unwrap();
+        assert_eq!(r.created, ["a", "b", "self", "last"]);
+        assert_eq!(r.unresolved_jumps, ["b -> a", "self -> self"]);
+        let all = store.list().unwrap();
+        let of = |n: &str| all.iter().find(|s| s.input.name == n).unwrap();
+        assert_eq!(of("a").input.jump_via.as_ref(), Some(&of("b").id));
+        assert_eq!(of("last").input.jump_via.as_ref(), Some(&of("a").id));
+        assert_eq!(of("b").input.jump_via, None);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_saved_is_named_and_leaves_no_half_import() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let mut c = parse_ssh_config("Host good\nHost bad\nHost other\n", &home(), "me");
+        c[1].input.host = "two words".into();
+        let e = import_candidates(&store, &c, &[]).unwrap_err().to_string();
+        assert!(e.contains("bad"), "{e}");
+        assert!(store.list().unwrap().is_empty());
+        // Without it the rest can be imported.
+        let r = import_candidates(&store, &c, &["good".into(), "other".into()]).unwrap();
+        assert_eq!(r.created, ["good", "other"]);
     }
 
     #[test]

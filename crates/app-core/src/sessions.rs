@@ -745,8 +745,25 @@ impl SessionStore {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Runs `f` in one transaction: everything it wrote is kept, or, when
+    /// it fails, nothing. `f` holds the store's lock, so it must use the
+    /// connection it is given and not call the store.
+    pub(crate) fn transaction<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
     pub fn list(&self) -> Result<Vec<SessionRecord>, AppError> {
-        let conn = self.conn();
+        Self::list_on(&self.conn())
+    }
+
+    pub(crate) fn list_on(conn: &Connection) -> Result<Vec<SessionRecord>, AppError> {
         let mut stmt = conn.prepare(
             "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct, position
              FROM sessions ORDER BY folder IS NOT NULL, folder COLLATE NOCASE, name COLLATE NOCASE",
@@ -757,28 +774,43 @@ impl SessionStore {
     }
 
     pub fn get(&self, id: &SessionId) -> Result<SessionRecord, AppError> {
-        let conn = self.conn();
-        conn.query_row(
+        Self::get_on(&self.conn(), id)
+    }
+
+    fn get_on(conn: &Connection, id: &SessionId) -> Result<SessionRecord, AppError> {
+        conn.prepare_cached(
             "SELECT id, name, host, port, username, auth_kind, key_path, credential_ref, folder, updated_at, jump_session_id, favorite, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct, position
              FROM sessions WHERE id = ?1",
-            [id.as_str()],
-            row_to_record,
-        )
+        )?
+        .query_row([id.as_str()], row_to_record)
         .optional()?
         .ok_or(AppError::NotFound)?
     }
 
     pub fn create(&self, input: &SessionInput) -> Result<SessionRecord, AppError> {
         input.validate()?;
-        let id = SessionId::generate()?;
-        self.check_jump(&id, input.jump_via.as_ref())?;
         self.check_credential(input.credential_id.as_ref())?;
+        let conn = self.conn();
+        let id = Self::create_on(&conn, input)?;
+        Self::get_on(&conn, &id)
+    }
+
+    /// [`Self::create`] on a connection the caller holds (a transaction).
+    /// A shared credential is not looked up; imports have none.
+    pub(crate) fn create_on(
+        conn: &Connection,
+        input: &SessionInput,
+    ) -> Result<SessionId, AppError> {
+        input.validate()?;
+        let id = SessionId::generate()?;
+        Self::check_jump(conn, &id, input.jump_via.as_ref())?;
         let (kind, key) = auth_columns(&input.auth);
         let t = now();
-        self.conn().execute(
+        conn.prepare_cached(
             "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder, created_at, updated_at, jump_session_id, protocol, domain, tags, forward_agent, x11_forward, startup_command, files_only, mosh, appearance, icon, s3, legacy_ssh, telnet_login, implicit_tls, credential_id, serial, keepalive_seconds, direct)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
-            params![
+        )?
+        .execute(params![
                 id.as_str(),
                 input.name.trim(),
                 input.host.trim(),
@@ -807,9 +839,8 @@ impl SessionStore {
                 SerialOptions::to_json(&input.serial),
                 input.keepalive_seconds,
                 input.direct
-            ],
-        )?;
-        self.get(&id)
+            ])?;
+        Ok(id)
     }
 
     fn check_credential(&self, id: Option<&CredentialId>) -> Result<(), AppError> {
@@ -824,7 +855,11 @@ impl SessionStore {
 
     /// A jump host must exist, must not be the session itself, and the chain
     /// must not loop (or get absurdly long).
-    fn check_jump(&self, id: &SessionId, jump: Option<&SessionId>) -> Result<(), AppError> {
+    fn check_jump(
+        conn: &Connection,
+        id: &SessionId,
+        jump: Option<&SessionId>,
+    ) -> Result<(), AppError> {
         let mut next = jump.cloned();
         let mut depth = 0;
         while let Some(j) = next {
@@ -835,7 +870,7 @@ impl SessionStore {
             if depth > MAX_JUMP_DEPTH {
                 return Err(AppError::invalid("jump host", "chain is too long"));
             }
-            next = match self.get(&j) {
+            next = match Self::get_on(conn, &j) {
                 Ok(r) if r.input.protocol != SessionProtocol::Ssh => {
                     return Err(AppError::invalid("jump host", "must be an SSH session"));
                 }
@@ -852,6 +887,22 @@ impl SessionStore {
         Ok(())
     }
 
+    /// Connects session `id` through `jump`, with the same checks as
+    /// [`Self::update`]. For imports, inside their transaction.
+    pub(crate) fn link_jump_on(
+        conn: &Connection,
+        id: &SessionId,
+        jump: &SessionId,
+    ) -> Result<(), AppError> {
+        let mut input = Self::get_on(conn, id)?.input;
+        input.jump_via = Some(jump.clone());
+        input.validate()?;
+        Self::check_jump(conn, id, Some(jump))?;
+        conn.prepare_cached("UPDATE sessions SET jump_session_id = ?2 WHERE id = ?1")?
+            .execute(params![id.as_str(), jump.as_str()])?;
+        Ok(())
+    }
+
     /// Updates editable fields. Returns the credential that is no longer
     /// applicable (auth method changed), which the caller should delete.
     pub fn update(
@@ -864,7 +915,7 @@ impl SessionStore {
         if old.shared.is_some() {
             return Err(shared_read_only());
         }
-        self.check_jump(id, input.jump_via.as_ref())?;
+        Self::check_jump(&self.conn(), id, input.jump_via.as_ref())?;
         self.check_credential(input.credential_id.as_ref())?;
         let auth_changed =
             std::mem::discriminant(&old.input.auth) != std::mem::discriminant(&input.auth);
@@ -995,10 +1046,17 @@ impl SessionStore {
     }
 
     pub fn set_favorite(&self, id: &SessionId, favorite: bool) -> Result<(), AppError> {
-        let n = self.conn().execute(
-            "UPDATE sessions SET favorite = ?2 WHERE id = ?1",
-            params![id.as_str(), i64::from(favorite)],
-        )?;
+        Self::set_favorite_on(&self.conn(), id, favorite)
+    }
+
+    pub(crate) fn set_favorite_on(
+        conn: &Connection,
+        id: &SessionId,
+        favorite: bool,
+    ) -> Result<(), AppError> {
+        let n = conn
+            .prepare_cached("UPDATE sessions SET favorite = ?2 WHERE id = ?1")?
+            .execute(params![id.as_str(), i64::from(favorite)])?;
         if n == 0 {
             return Err(AppError::NotFound);
         }
@@ -1152,6 +1210,21 @@ mod tests {
 
         assert!(s.delete(&rec.id).unwrap().is_none());
         assert!(matches!(s.get(&rec.id), Err(AppError::NotFound)));
+    }
+
+    #[test]
+    fn a_failed_transaction_keeps_nothing() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let r: Result<(), AppError> = store.transaction(|conn| {
+            SessionStore::create_on(conn, &input())?;
+            Err(AppError::NotFound)
+        });
+        assert!(r.is_err());
+        assert!(store.list().unwrap().is_empty());
+        store
+            .transaction(|conn| SessionStore::create_on(conn, &input()))
+            .unwrap();
+        assert_eq!(store.list().unwrap().len(), 1);
     }
 
     #[test]

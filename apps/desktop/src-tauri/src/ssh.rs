@@ -1,6 +1,8 @@
 //! SSH IPC: open a terminal on a saved session or a quick-connect target,
 //! and answer host-key prompts.
 
+use std::sync::Arc;
+
 use app_core::{AuthMethod, ConnectRequest, LegacyChoice, LoginAs, PasswordInput, SessionId};
 use protocol_ssh::HostKeyDecision;
 use serde::{Deserialize, Serialize};
@@ -9,7 +11,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use terminal_pty::TerminalSize;
 use zeroize::Zeroizing;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 use crate::terminal::{ExitPayload, logged_sink};
 
@@ -224,12 +226,13 @@ pub struct ForgetResult {
 /// Removes recorded keys for a host after the user verified a changed key.
 /// Only the app's own known_hosts file is modified.
 #[tauri::command]
-pub fn known_host_forget(
+pub async fn known_host_forget(
     state: State<'_, AppState>,
     host: String,
     port: u16,
 ) -> Result<ForgetResult, IpcError> {
-    let r = state.connector.forget_host_key(&host, port)?;
+    let connector = Arc::clone(&state.connector);
+    let r = off_main_thread(move || Ok(connector.forget_host_key(&host, port)?)).await?;
     Ok(ForgetResult {
         removed: r.removed,
         remaining_in_user_file: r.remaining_read_only,

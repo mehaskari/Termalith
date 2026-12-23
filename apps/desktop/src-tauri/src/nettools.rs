@@ -12,7 +12,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 use tokio_util::sync::CancellationToken;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 #[derive(Default)]
@@ -164,14 +164,14 @@ pub struct LanDone {
 
 /// This computer's subnet as a /24 guess, for the LAN scan field.
 #[tauri::command]
-pub fn net_local_subnet() -> Option<String> {
-    network_tools::local_subnet_guess()
+pub async fn net_local_subnet() -> Result<Option<String>, IpcError> {
+    off_main_thread(|| Ok(network_tools::local_subnet_guess())).await
 }
 
 /// This computer's interfaces and addresses (read locally; nothing sent).
 #[tauri::command]
-pub fn net_interfaces() -> Vec<network_tools::NetAddress> {
-    network_tools::local_addresses()
+pub async fn net_interfaces() -> Result<Vec<network_tools::NetAddress>, IpcError> {
+    off_main_thread(|| Ok(network_tools::local_addresses())).await
 }
 
 /// Scans an IPv4 subnet (/22 to /30) for hosts; each one that answers

@@ -10,7 +10,7 @@ use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use zeroize::Zeroizing;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -38,11 +38,14 @@ fn choice(p: Protocol) -> Option<ClientChoice> {
 
 /// The external clients that will be used, if installed.
 #[tauri::command]
-pub fn desktop_clients() -> DesktopClients {
-    DesktopClients {
-        rdp: choice(Protocol::Rdp),
-        vnc: choice(Protocol::Vnc),
-    }
+pub async fn desktop_clients() -> Result<DesktopClients, IpcError> {
+    off_main_thread(|| {
+        Ok(DesktopClients {
+            rdp: choice(Protocol::Rdp),
+            vnc: choice(Protocol::Vnc),
+        })
+    })
+    .await
 }
 
 /// Opens saved session `session_id`. The password (only sent when the

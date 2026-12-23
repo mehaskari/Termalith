@@ -2,7 +2,7 @@
 //! and install one on a connected server. Keys are referred to by name; the
 //! backend resolves the path, so the frontend cannot read arbitrary files.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use app_core::{AppError, KeyInstall, install_public_key};
 use protocol_ssh::KeyInfo;
@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::State;
 use zeroize::Zeroizing;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -46,8 +46,8 @@ fn ssh_dir(state: &AppState) -> Result<PathBuf, IpcError> {
 }
 
 /// The public key line of key `name` (must be one that `keys_list` shows).
-fn public_line(state: &AppState, name: &str) -> Result<String, IpcError> {
-    let key = protocol_ssh::list_keys(&ssh_dir(state)?)
+fn public_line(dir: &Path, name: &str) -> Result<String, IpcError> {
+    let key = protocol_ssh::list_keys(dir)
         .into_iter()
         .find(|k| k.name == name)
         .ok_or(AppError::NotFound)?;
@@ -94,8 +94,9 @@ pub async fn key_generate(
 
 /// The public key text, for copying.
 #[tauri::command]
-pub fn key_public(state: State<'_, AppState>, name: String) -> Result<String, IpcError> {
-    public_line(&state, &name)
+pub async fn key_public(state: State<'_, AppState>, name: String) -> Result<String, IpcError> {
+    let dir = ssh_dir(&state)?;
+    off_main_thread(move || public_line(&dir, &name)).await
 }
 
 #[derive(Serialize)]
@@ -113,7 +114,8 @@ pub async fn key_install(
     terminal_id: u64,
     name: String,
 ) -> Result<Installed, IpcError> {
-    let line = public_line(&state, &name)?;
+    let dir = ssh_dir(&state)?;
+    let line = off_main_thread(move || public_line(&dir, &name)).await?;
     let sftp = state.hub.sftp(terminal_id).await?;
     let home = sftp.canonicalize(".").await?;
     Ok(match install_public_key(&sftp, &home, &line).await? {

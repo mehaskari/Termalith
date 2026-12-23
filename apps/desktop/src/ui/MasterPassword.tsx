@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   type MasterStatus,
@@ -145,6 +145,15 @@ export function MasterPasswordSettings({
   const [error, setError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
 
+  // Set, Change, Unlock and so on replace the control that had the focus:
+  // keep the keyboard on this section's buttons.
+  const actions = useRef<HTMLDivElement>(null);
+  const used = useRef(false);
+  useEffect(() => {
+    if (mode !== "idle" || unlocking) used.current = true;
+    else if (used.current && document.activeElement === document.body) actions.current?.querySelector("button")?.focus();
+  }, [mode, unlocking, status]);
+
   const refresh = () => masterStatus().then(setStatus, () => {});
   useEffect(() => {
     void refresh();
@@ -199,7 +208,7 @@ export function MasterPasswordSettings({
             : "Optional: protect saved passwords with a password Termalith asks for at startup. It cannot be recovered if forgotten."}
       </p>
       {mode === "idle" && (
-        <div className="pane-actions">
+        <div className="pane-actions" ref={actions}>
           {!status.protected && (
             <button type="button" onClick={() => setMode("set")}>
               Set master password…

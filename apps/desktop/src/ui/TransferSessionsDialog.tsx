@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { exportSessions, importSessions, isIpcError } from "../terminal/api";
 import { Dialog } from "./Dialog";
 
@@ -17,8 +17,13 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const doneRef = useRef<HTMLButtonElement>(null);
   /** After an import with entries left out: the summary and every reason. */
   const [result, setResult] = useState<{ summary: string; notImported: string[] } | null>(null);
+  // The Import button is gone then; keep the keyboard in the dialog.
+  useEffect(() => {
+    if (result) doneRef.current?.focus();
+  }, [result]);
 
   useEffect(() => {
     if (mode !== "export") return;
@@ -78,7 +83,7 @@ export function TransferSessionsDialog({ mode, folder, onDone, onCancel }: Props
             </button>
           </>
         ) : result ? (
-          <button type="button" className="primary" onClick={close}>
+          <button type="button" className="primary" ref={doneRef} onClick={close}>
             Done
           </button>
         ) : (

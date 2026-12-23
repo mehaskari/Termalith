@@ -20,7 +20,7 @@ import { ProtocolBadge } from "./icons";
 import { IconPicker } from "./sessionIcons";
 import { TERMINAL_SCHEMES } from "./theme";
 import { parseTypedConnection } from "./commandLine";
-import { currentSystem, desktopHint, x11Hint } from "./sessionHints";
+import { autoLoginProblem, currentSystem, desktopHint, x11Hint } from "./sessionHints";
 import { type SessionFormState, allFolderPaths, applyTypedConnection, emptyForm, formFromSession, isFileStore, parseForm, withProtocol } from "./sessionList";
 
 interface Props {
@@ -174,9 +174,9 @@ export function SessionDialog({
       if (parsed.field === "lookFontSize") setLookOpen(true);
       return;
     }
-    if (read.protocol === "telnet" && read.telnetLogin && !parsed.value.telnetLogin) {
-      // Nothing to log in with: say so instead of saving without the option.
-      setError({ field: "username", message: "Type a username or choose a credential for the automatic login." });
+    const missing = autoLoginProblem(read);
+    if (missing) {
+      setError({ field: "username", message: missing });
       return;
     }
     setBusy(true);

@@ -1,6 +1,7 @@
 // What the session editor says about RDP/VNC and X11, kept apart from the
 // dialog so the wording follows the settings and the system it runs on.
 import type { DesktopClient } from "../terminal/api";
+import type { SessionFormState } from "./sessionList";
 
 const INSTALL_HINT: Record<"rdp" | "vnc", string> = {
   rdp: "No RDP client is installed, so this session opens inside Termalith (no client needed). To use an external client, install Windows App (macOS) or FreeRDP (xfreerdp, Linux); Windows normally includes Remote Desktop Connection.",
@@ -20,6 +21,20 @@ export function desktopHint(protocol: "rdp" | "vnc", client: DesktopClient | nul
       ? " You will be asked for the password when connecting; it is not saved."
       : " The client asks for credentials itself."
   } To open it inside Termalith, turn that on in Settings → Connections.`;
+}
+
+/**
+ * Why a Telnet session cannot log in automatically: it has neither its own
+ * user name nor a credential. Without this it would be saved with the option
+ * silently off.
+ */
+export function autoLoginProblem(
+  form: Pick<SessionFormState, "protocol" | "telnetLogin" | "username" | "credentialId">,
+): string | null {
+  const wanted = form.protocol === "telnet" && form.telnetLogin;
+  return wanted && !form.username.trim() && !form.credentialId
+    ? "Type a username or choose a credential for the automatic login."
+    : null;
 }
 
 /** What X11 forwarding needs on this computer. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentSystem, desktopHint, x11Hint } from "./sessionHints";
+import { autoLoginProblem, currentSystem, desktopHint, x11Hint } from "./sessionHints";
 
 const client = { name: "Windows App", asksPasswordFirst: false };
 
@@ -14,6 +14,19 @@ describe("desktopHint", () => {
   });
   it("mentions the password only where Termalith asks for it", () => {
     expect(desktopHint("rdp", { ...client, asksPasswordFirst: true }, false)).toContain("asked for the password");
+  });
+});
+
+describe("autoLoginProblem", () => {
+  const form = { protocol: "telnet" as const, telnetLogin: true, username: "", credentialId: "" };
+  it("accepts the session's own user name or a credential", () => {
+    expect(autoLoginProblem(form)).toContain("choose a credential");
+    expect(autoLoginProblem({ ...form, username: "admin" })).toBeNull();
+    expect(autoLoginProblem({ ...form, credentialId: "cred-1" })).toBeNull();
+  });
+  it("only concerns Telnet with the option on", () => {
+    expect(autoLoginProblem({ ...form, telnetLogin: false })).toBeNull();
+    expect(autoLoginProblem({ ...form, protocol: "ssh" })).toBeNull();
   });
 });
 

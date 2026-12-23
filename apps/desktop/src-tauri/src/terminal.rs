@@ -12,7 +12,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use app_core::{LogInfo, LogTap, Route, ServerStats, tapped};
 use terminal_pty::{ExitInfo, TerminalEvent, TerminalEventSink, TerminalSize};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -426,16 +426,19 @@ pub fn terminal_log_start(
 /// Saves a snapshot of a terminal's visible text and scrollback (sent by
 /// the UI) to a new file in the logs folder; returns the path.
 #[tauri::command]
-pub fn terminal_save_output(
+pub async fn terminal_save_output(
     state: State<'_, AppState>,
     label: String,
     text: String,
 ) -> Result<String, IpcError> {
-    Ok(state
-        .logs
-        .save_text(&label, &text)?
-        .to_string_lossy()
-        .into_owned())
+    let logs = Arc::clone(&state.logs);
+    off_main_thread(move || {
+        Ok(logs
+            .save_text(&label, &text)?
+            .to_string_lossy()
+            .into_owned())
+    })
+    .await
 }
 
 #[tauri::command]

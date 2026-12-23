@@ -12,6 +12,7 @@ interface Props {
 /** Shows what was recorded before anything is stored. */
 export function MacroSaveDialog({ steps, onSave, onDiscard }: Props) {
   const [name, setName] = useState("");
+  const ready = !!name.trim() && steps.length > 0;
   return (
     <Dialog
       title="Save macro"
@@ -21,7 +22,7 @@ export function MacroSaveDialog({ steps, onSave, onDiscard }: Props) {
           <button type="button" onClick={onDiscard}>
             Discard
           </button>
-          <button type="button" className="primary" disabled={!name.trim() || steps.length === 0} onClick={() => onSave(name)}>
+          <button type="button" className="primary" disabled={!ready} onClick={() => onSave(name)}>
             Save
           </button>
         </>
@@ -30,7 +31,13 @@ export function MacroSaveDialog({ steps, onSave, onDiscard }: Props) {
       <div className="form-grid">
         <label className="span-2">
           Name
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && ready) onSave(name);
+            }}
+          />
         </label>
         <p className="pane-warning span-2">
           Check the keys below. If you typed a password while recording, it is here: discard the macro. Macros are

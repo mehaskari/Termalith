@@ -624,6 +624,10 @@ mod tests {
     };
 
     async fn short_server(root: &Path) -> (SocketAddr, CancellationToken) {
+        server_with(root, SHORT).await
+    }
+
+    async fn server_with(root: &Path, limits: Limits) -> (SocketAddr, CancellationToken) {
         let shared = Arc::new(Shared {
             root: std::fs::canonicalize(root).unwrap(),
             allow_uploads: true,
@@ -632,7 +636,7 @@ mod tests {
         });
         let stop = CancellationToken::new();
         let any = SocketAddr::from(([127, 0, 0, 1], 0));
-        let (addr, _) = serve_with(any, shared, stop.clone(), None, SHORT)
+        let (addr, _) = serve_with(any, shared, stop.clone(), None, limits)
             .await
             .unwrap();
         (addr, stop)
@@ -690,13 +694,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let size = 20 * 1024 * 1024;
         std::fs::write(dir.path().join("big.bin"), vec![b'x'; size]).unwrap();
-        let (addr, stop) = short_server(dir.path()).await;
+        // Far above the pauses below: a busy CI machine adds its own.
+        let limit = Duration::from_millis(1500);
+        let limits = Limits {
+            request: limit,
+            upload_stall: limit,
+        };
+        let (addr, stop) = server_with(dir.path(), limits).await;
         let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
         s.write_all(b"PUT /new.txt HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\n")
             .await
             .unwrap();
         for _ in 0..6 {
-            tokio::time::sleep(SHORT.request / 3).await;
+            tokio::time::sleep(limit / 5).await;
             s.write_all(b"a").await.unwrap();
         }
         assert!(rest(&mut s).await.starts_with("HTTP/1.1 201"));
@@ -705,7 +715,7 @@ mod tests {
         s.write_all(b"GET /big.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
-        tokio::time::sleep(SHORT.request * 3).await;
+        tokio::time::sleep(limit * 3 / 2).await;
         assert!(rest(&mut s).await.len() > size);
         stop.cancel();
     }

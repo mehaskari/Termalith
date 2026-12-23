@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 (2026-12-23)
 
 - **Fixed: typing could lag on switches and other slow devices.** SSH now
   sends every key at once instead of letting the system hold it back until

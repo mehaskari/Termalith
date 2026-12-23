@@ -27,6 +27,9 @@
   characters in a host are refused for Mosh and external viewers; the data
   folder is private on macOS and Linux; the update check and shared files
   never follow a redirect to plain HTTP.
+- **Fixed:** an FTP server that accepts the connection but says nothing was
+  waited for without limit. After a minute Termalith gives up and names the
+  usual reason, a missing *Implicit TLS*.
 - **Fixed:** editing another user's file as root made root its owner.
 - **Fixed:** a "One-time password" question was answered with the saved
   password. You are asked for the code now.

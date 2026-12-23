@@ -225,7 +225,9 @@ jobs:
           export TERMALITH_TEST_FTPS_SHA256="$(openssl x509 -in "$cert.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
           # --workspace: with -p, cargo picks other features and compiles
           # most dependencies again (13 minutes on macOS x64).
-          cargo test --workspace --test real_server --test ftp_login -- --nocapture
+          # Two commands: real_server expects the server's folder empty.
+          cargo test --workspace --test real_server -- --nocapture
+          cargo test --workspace --test ftp_login -- --nocapture
 
       - name: Mosh against the test sshd (Linux)
         if: runner.os == 'Linux'

@@ -75,6 +75,16 @@ impl From<Arc<SftpClient>> for RemoteFiles {
 }
 
 impl RemoteFiles {
+    /// How many small files of a folder to transfer at once. Over SFTP they
+    /// share the connection, and each costs several round trips whatever its
+    /// size. FTP logs in again for every file, so there it is one.
+    pub(crate) fn small_files_at_once(&self) -> usize {
+        match self {
+            Self::Sftp(_) => 8,
+            Self::Ftp(_) | Self::S3(_) => 1,
+        }
+    }
+
     /// The folder a session starts in.
     pub async fn home(&self) -> Result<String, SshError> {
         match self {

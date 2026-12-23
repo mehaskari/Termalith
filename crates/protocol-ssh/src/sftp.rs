@@ -33,6 +33,34 @@ impl Default for TransferOptions {
     }
 }
 
+/// Writes (32 KiB each) under way at once, per file, on a connection that
+/// also carries a terminal. Everything queued goes out before the next key
+/// press, so more makes typing lag during an upload on a slow line.
+const WRITES_AHEAD: usize = 16;
+/// The same on a connection only for files. More writes under way make
+/// uploads to distant servers faster: otherwise each one waits for answers.
+const WRITES_AHEAD_FILES_ONLY: usize = 64;
+
+/// How long one request may stay unanswered. All requests of a connection
+/// share the line, and the time counts from when a request is queued: behind
+/// up to 4 MiB of the same file, so a transfer needs a share of the line of
+/// at least 35 KiB/s. (With the default of 10 seconds it was over 400 KiB/s,
+/// and transfers on slow lines failed.) A dead connection is found by the
+/// SSH keepalive, if that is on.
+const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+pub(crate) fn sftp_config(files_only: bool) -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        max_concurrent_writes: if files_only {
+            WRITES_AHEAD_FILES_ONLY
+        } else {
+            WRITES_AHEAD
+        },
+        request_timeout_secs: REQUEST_TIMEOUT_SECS,
+        ..Default::default()
+    }
+}
+
 pub struct SftpClient {
     inner: SftpSession,
 }
@@ -682,6 +710,86 @@ mod tests {
         }
     }
 
+    /// Answers every read only after `delay` and in order, like a slow line.
+    struct SlowServer {
+        delay: std::time::Duration,
+        reads: Arc<AtomicU64>,
+    }
+
+    impl russh_sftp::server::Handler for SlowServer {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> StatusCode {
+            StatusCode::OpUnsupported
+        }
+
+        async fn open(
+            &mut self,
+            id: u32,
+            name: String,
+            _flags: OpenFlags,
+            _attrs: FileAttributes,
+        ) -> Result<Handle, StatusCode> {
+            Ok(Handle { id, handle: name })
+        }
+
+        async fn close(&mut self, id: u32, _handle: String) -> Result<Status, StatusCode> {
+            Ok(ok(id))
+        }
+
+        async fn read(
+            &mut self,
+            id: u32,
+            _handle: String,
+            offset: u64,
+            _len: u32,
+        ) -> Result<russh_sftp::protocol::Data, StatusCode> {
+            if offset >= SLOW_FILE {
+                return Err(StatusCode::Eof);
+            }
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            tokio::time::sleep(self.delay).await;
+            // A short read: the rest is asked for again.
+            let data = vec![offset as u8; 1000];
+            Ok(russh_sftp::protocol::Data { id, data })
+        }
+    }
+
+    const SLOW_FILE: u64 = 20_000;
+
+    /// The requests waiting for an answer count against their own time
+    /// limit: a slow line made downloads fail after ten seconds.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_line_does_not_time_out_queued_requests() {
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        let reads = Arc::new(AtomicU64::new(0));
+        let server = SlowServer {
+            delay: std::time::Duration::from_secs(5),
+            reads: Arc::clone(&reads),
+        };
+        russh_sftp::server::run(theirs, server).await;
+        let session = SftpSession::new_with_config(ours, sftp_config(true))
+            .await
+            .unwrap();
+        let sftp = SftpClient::new(session);
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("got");
+        let n = sftp
+            .download(
+                "/big",
+                &local,
+                TransferOptions::default(),
+                &CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(n, SLOW_FILE);
+        let expected: Vec<u8> = (0..SLOW_FILE).map(|i| (i / 1000 * 1000) as u8).collect();
+        assert_eq!(std::fs::read(&local).unwrap(), expected);
+        assert!(reads.load(Ordering::Relaxed) >= 20);
+    }
+
     #[tokio::test]
     async fn private_files_stay_private_whatever_the_server_does_with_modes() {
         let dir = tempfile::tempdir().unwrap();
@@ -699,7 +807,10 @@ mod tests {
                 disk: Arc::clone(&disk),
             };
             russh_sftp::server::run(theirs, server).await;
-            let sftp = SftpClient::new(SftpSession::new(ours).await.unwrap());
+            let session = SftpSession::new_with_config(ours, sftp_config(true))
+                .await
+                .unwrap();
+            let sftp = SftpClient::new(session);
 
             let overwrite = TransferOptions {
                 overwrite: true,

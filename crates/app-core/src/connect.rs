@@ -715,6 +715,33 @@ impl Connector {
         Ok(())
     }
 
+    /// Reads every shared session file; the passwords of sessions that are
+    /// gone or lead elsewhere now are deleted. Per source: its label, and
+    /// the number of sessions or why it could not be read.
+    pub async fn sync_shared(
+        &self,
+        user_agent: String,
+    ) -> Result<Vec<(String, Result<usize, String>)>, AppError> {
+        let (store, secrets) = (Arc::clone(&self.sessions), Arc::clone(&self.secrets));
+        tokio::task::spawn_blocking(move || {
+            store
+                .sync_shared(&user_agent)
+                .into_iter()
+                .map(|(label, result)| {
+                    let sessions = result.map(|applied| {
+                        for c in &applied.unused {
+                            let _ = secrets.delete(c);
+                        }
+                        applied.sessions
+                    });
+                    (label, sessions)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| AppError::Db(e.to_string()))
+    }
+
     /// Removes a shared session source, its sessions and their saved
     /// passwords.
     pub async fn remove_shared_source(&self, id: &str) -> Result<(), AppError> {

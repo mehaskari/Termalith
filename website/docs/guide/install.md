@@ -96,10 +96,12 @@ test before a release is published.
 
 ## Updates
 
-Termalith never updates itself or downloads anything on its own. Use
-**About (bottom of the rail) → Check for updates**, or turn on *Check
-GitHub for a newer version at startup* in [Settings](settings.md). Install a
-newer version over the old one; your sessions and settings are kept.
+Termalith never updates itself or downloads anything on its own. When a
+newer version is out, a small notice at startup offers **Download** (the
+release page) or **Later**; *Tell me when a new version is available* in
+[Settings](settings.md#updates) turns it off. **About (bottom of the rail) →
+Check for updates** asks at any time. Install a newer version over the old
+one; your sessions and settings are kept.
 
 ## Uninstall
 
@@ -109,8 +111,8 @@ newer version over the old one; your sessions and settings are kept.
 
 Your sessions and settings stay on the computer until you delete the data
 folder listed in [Where your data is](passwords-and-data.md#where-your-data-is);
-saved passwords stay in the system keychain under entries named
-*Termalith*.
+saved passwords stay in the system keychain, in entries that contain
+`dev.termalith.credentials`.
 
 ## Build from source
 

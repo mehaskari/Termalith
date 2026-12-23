@@ -38,4 +38,5 @@ jobs:
             exit 0
           fi
           echo "Merging #$pr"
-          gh pr merge "$pr" --repo "$REPO" --merge
+          # Only the commit CI tested, even if another one was just pushed.
+          gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$HEAD_SHA"

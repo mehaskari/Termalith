@@ -1,6 +1,7 @@
 ---
 template: home.html
 title: Termalith
+description: Free, open-source remote administration app for macOS, Windows and Linux — SSH and Mosh terminals, SFTP, FTP, FTPS and S3, RDP and VNC, tunnels, serial and Telnet consoles and network tools in one window.
 ---
 
 # Termalith

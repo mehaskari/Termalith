@@ -21,11 +21,13 @@ MSYS2), without changes to the system PATH.
 
 Every connection opens in a tab. Right-click a tab (or press
 <kbd>Shift</kbd>+<kbd>F10</kbd>) to **reconnect**, **rename**,
-**duplicate**, **save its output** or close other tabs. **Reconnect** closes
-the connection and opens it again, also when it still looks connected but
-hangs (SSH, Telnet, Mosh, serial and file browser tabs). <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>
-opens the **command palette**, which searches tabs, sessions and actions.
-All shortcuts: [Keyboard shortcuts](shortcuts.md).
+**duplicate** (local and SSH), **save its output** or close other tabs.
+**Reconnect** closes the connection and opens it again, also when it still
+looks connected but hangs (SSH, Telnet, Mosh, serial and file browser tabs).
+<kbd>Cmd</kbd>+<kbd>K</kbd> (macOS) or
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> (Windows, Linux) opens the
+**command palette**, which searches tabs, sessions and actions. All
+shortcuts: [Keyboard shortcuts](shortcuts.md).
 
 A small dot after a tab's title means new output arrived while you were in
 another tab, e.g. a long command finished. It goes away when you open the tab.
@@ -50,7 +52,8 @@ bottom**, or into **four panes**:
 ![Four panes in one tab](../assets/screenshots/four-panes.png)
 
 SSH panes share the tab's connection, so splitting is instant and needs no
-second login.
+second login. A new local pane starts your system's default shell. Telnet
+and serial tabs cannot be split, because the device has only one console.
 
 ## Broadcast typing
 
@@ -82,7 +85,7 @@ be typed, and choose whether to press <kbd>Enter</kbd>.
 
 ## Macros
 
-**Macro** records what you type, including the pauses. Stop it, check the
+**Macro** on the toolbar records what you type, including the pauses. Stop it, check the
 recorded keys and give it a name; **▶** under *Macros* in the Snippets panel
 plays it in the current terminal. Recording captures everything, passwords
 included, and macros are stored unencrypted, so discard a recording if you
@@ -112,15 +115,15 @@ as text: Enter is `\r`, Tab `\t`, Escape `\e`, a backslash `\\`.
   pastes and <kbd>Shift</kbd>+right-click opens the menu.
 - <kbd>Cmd</kbd>+<kbd>F</kbd> (macOS) or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>
   finds text in the scrollback.
-- Copy and paste: <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd>, or
+- Copy and paste: <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd> (macOS) or
   <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>/<kbd>V</kbd>. Optional in
   [Settings](settings.md): copy on select, paste with a right-click.
 - **Risky pastes are shown first.** Before pasting several lines (each runs
   as soon as it arrives), text ending in a line break, a download piped into
   a shell (`curl … | sh`), or invisible or control characters, Termalith
   shows the text and why it asks; **Paste** or **Cancel**. Invisible
-  characters appear as `⟨U+200B⟩`. *Settings → Warn before pasting several
-  lines or risky text* turns this off.
+  characters appear as `⟨U+200B⟩`. *Settings → Terminal → Warn before risky
+  pastes* turns this off.
 - <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+click opens an `http(s)` link in your
   browser.
 
@@ -130,14 +133,14 @@ as text: Enter is `\r`, Tab `\t`, Escape `\e`, a backslash `\\`.
   Light, Nord, Gruvbox Dark, Tomorrow Night, or following the app theme), font, font size, cursor and
   scrollback.
 - *Color keywords in terminal output* shows words such as *error*,
-  *warning* and *ok* in color. Add your own words under *Extra words in
-  red / yellow / green*, for example `err-disabled, down` and `up` for
+  *warning* and *ok* in color. Add your own under *Red words*, *Yellow
+  words* and *Green words*, for example `err-disabled, down` and `up` for
   switch port states. Words match whole, so `up` does not color `update`.
   Only the display changes: copied text and logs stay as they were, and
   full-screen programs are left alone.
 
 ## Per-session look
 
-A session's **Appearance** (in the session dialog) can give it its own
-colors, font size and font, so production servers stand out. Empty fields
-follow Settings. Works for SSH and Telnet sessions.
+**Look: icon, colors and font** in the session dialog can give a session its
+own colors, font size and font, so production servers stand out. Empty
+fields follow Settings. Works for SSH, Telnet and serial sessions.

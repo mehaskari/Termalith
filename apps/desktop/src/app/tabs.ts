@@ -41,10 +41,55 @@ export function linkState(
 
 /** Whether closing `t` should ask first: the setting is on and a remote connection is open. */
 export function needsCloseConfirm(
-  t: Pick<Tab, "kind" | "terminalId" | "ended" | "reconnectAt" | "desktop" | "desktopError">,
+  t: Pick<Tab, "kind" | "terminalId" | "ended" | "reconnectAt" | "desktop" | "desktopError" | "sessionId">,
   confirmClose: boolean,
 ): boolean {
-  return confirmClose && t.kind !== "local" && linkState(t) === "up";
+  // Mosh runs in a local terminal, but on a saved session: a connection too.
+  return confirmClose && (t.kind !== "local" || t.sessionId !== undefined) && linkState(t) === "up";
+}
+
+/**
+ * What "Close others" does: the tabs it closes, those it keeps because of
+ * unsaved changes, and how many connections it would end (asked about
+ * first, when the setting says so).
+ */
+export function closeOthersPlan(
+  tabs: Tab[],
+  keep: number,
+  confirmClose: boolean,
+): { close: Tab[]; unsaved: Tab[]; connected: number } {
+  const others = tabs.filter((t) => t.key !== keep);
+  const close = others.filter((t) => !t.dirty);
+  return {
+    close,
+    unsaved: others.filter((t) => t.dirty),
+    connected: close.filter((t) => needsCloseConfirm(t, confirmClose)).length,
+  };
+}
+
+/**
+ * What "Duplicate" opens for a tab: another local shell, a new connection to
+ * the same session (SSH, and Mosh, which runs in a local terminal), or
+ * nothing.
+ */
+export function duplicateKind(t: Pick<Tab, "kind" | "sessionId" | "reconnect">): "shell" | "session" | null {
+  if (t.kind === "local" && t.sessionId === undefined) return "shell";
+  return (t.kind === "local" || t.kind === "ssh") && t.reconnect ? "session" : null;
+}
+
+/** `tabs` with `patch` applied to tab `key`; the same array when nothing changes, so nothing renders. */
+export function patched(tabs: Tab[], key: number, patch: Partial<Tab>): Tab[] {
+  const t = tabs.find((x) => x.key === key);
+  if (!t || (Object.keys(patch) as (keyof Tab)[]).every((k) => Object.is(t[k], patch[k]))) return tabs;
+  return tabs.map((x) => (x === t ? { ...x, ...patch } : x));
+}
+
+/** Tabs opened since `before` (keys), moved to `index`: a reconnected tab keeps its place. */
+export function placeNew(tabs: Tab[], before: Set<number>, index: number): Tab[] {
+  const added = tabs.filter((t) => !before.has(t.key));
+  if (added.length === 0 || index < 0) return tabs;
+  const rest = tabs.filter((t) => before.has(t.key));
+  return [...rest.slice(0, index), ...added, ...rest.slice(index)];
 }
 
 /** The best link state of each saved session that has open tabs. */
@@ -125,6 +170,8 @@ export function useTabs() {
   const [active, setActive] = useState<number | null>(null);
   const tabsRef = useRef<Tab[]>([]);
   tabsRef.current = tabs;
+  const activeRef = useRef<number | null>(null);
+  activeRef.current = active;
   const nextKey = useRef(1);
 
   const addTab = useCallback((title: string, kind: Tab["kind"], open: Opener) => {
@@ -135,11 +182,11 @@ export function useTabs() {
   }, []);
 
   const renameTab = useCallback((key: number, title: string) => {
-    setTabs((t) => t.map((x) => (x.key === key ? { ...x, title } : x)));
+    setTabs((t) => patched(t, key, { title }));
   }, []);
 
   const patchTab = useCallback((key: number, patch: Partial<Tab>) => {
-    setTabs((t) => t.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+    setTabs((t) => patched(t, key, patch));
   }, []);
 
   const splitTab = useCallback((tab: Tab, direction: Tab["direction"]) => {
@@ -168,5 +215,24 @@ export function useTabs() {
     });
   }, []);
 
-  return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab };
+  /**
+   * Closes a tab and opens its connection again in the same place. Unless
+   * `show`, the tab in use stays in front: an automatic reconnect must not
+   * send what is being typed to another server.
+   */
+  const reconnectTab = useCallback(
+    (t: Tab, show: boolean) => {
+      if (!t.reconnect) return;
+      const before = new Set(tabsRef.current.map((x) => x.key));
+      const index = tabsRef.current.findIndex((x) => x.key === t.key);
+      const inUse = activeRef.current;
+      closeTab(t.key);
+      t.reconnect();
+      setTabs((ts) => placeNew(ts, before, index));
+      if (!show && inUse !== t.key) setActive(inUse);
+    },
+    [closeTab],
+  );
+
+  return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab, reconnectTab };
 }

@@ -33,9 +33,9 @@ export function useTabLifecycle(opts: {
   tabsRef: MutableRefObject<Tab[]>;
   active: number | null;
   patchTab: (key: number, patch: Partial<Tab>) => void;
-  closeTab: (key: number) => void;
+  reconnectTab: (t: Tab, show: boolean) => void;
 }): number {
-  const { tabs, setTabs, tabsRef, active, patchTab, closeTab } = opts;
+  const { tabs, setTabs, tabsRef, active, patchTab, reconnectTab } = opts;
 
   // Remote desktop status: poll while a client is running.
   const watchDesktops = tabs.some((t) => t.desktop?.kind === "running");
@@ -76,13 +76,9 @@ export function useTabLifecycle(opts: {
   }, [pendingReconnect]);
   useEffect(() => {
     for (const t of tabs) {
-      if (t.reconnectAt !== undefined && clock >= t.reconnectAt && t.reconnect) {
-        const again = t.reconnect;
-        closeTab(t.key);
-        again();
-      }
+      if (t.reconnectAt !== undefined && clock >= t.reconnectAt) reconnectTab(t, false);
     }
-  }, [clock, tabs, closeTab]);
+  }, [clock, tabs, reconnectTab]);
 
   // Showing a tab clears its new-output dot.
   useEffect(() => {

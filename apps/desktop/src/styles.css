@@ -3616,3 +3616,14 @@ kbd {
 .link-hint-keys {
   color: var(--muted);
 }
+
+/* Many tabs: "+" stays in reach while the tabs scroll */
+.tabbar {
+  scroll-padding-right: 36px;
+}
+.tab-new {
+  position: sticky;
+  right: -8px;
+  z-index: 1;
+  background: var(--bg);
+}

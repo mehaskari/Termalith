@@ -50,6 +50,8 @@ interface Props {
   folderIcons: Map<string, SessionIcon>;
   onSetFolderIcon: (path: string, icon: SessionIcon | null) => void;
   onConnect: (s: SessionRecord) => void;
+  /** Opens several sessions at once (asks first when they are many). */
+  onOpenAll: (sessions: SessionRecord[]) => void;
   /** Opens the sessions and offers to broadcast typing to all of them. */
   onOpenAndBroadcast: (sessions: SessionRecord[]) => void;
   /** SSH sessions: a file browser tab without a shell. */
@@ -308,7 +310,7 @@ export function Sidebar(p: Props) {
   const bulkMenu = (list: SessionRecord[]): MenuItem[] => {
     const own = list.filter((x) => !x.shared);
     return [
-      { label: `Connect all (${list.length})`, run: () => list.forEach((x) => p.onConnect(x)) },
+      { label: `Connect all (${list.length})`, run: () => p.onOpenAll(list) },
       ...(list.filter(opensTerminal).length > 1
         ? [
             {
@@ -350,7 +352,7 @@ export function Sidebar(p: Props) {
       { label: "New session here…", run: () => p.onNew(node.path) },
       { label: "New subfolder", run: () => startNewFolder(node.path) },
       ...(inside.length > 0
-        ? [{ label: `Open all (${inside.length})`, run: () => inside.forEach((x) => p.onConnect(x)) }]
+        ? [{ label: `Open all (${inside.length})`, run: () => p.onOpenAll(inside) }]
         : []),
       ...(inside.filter(opensTerminal).length > 1
         ? [

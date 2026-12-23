@@ -215,6 +215,16 @@ export function buildTree(sessions: SessionRecord[], stored: string[] = []): Fol
   return root;
 }
 
+/** The name of a copy: "web (copy)", then "web (copy 2)", … skipping names in use. */
+export function copyName(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((n) => n.toLowerCase()));
+  const base = name.replace(/ \(copy(?: \d+)?\)$/, "");
+  for (let n = 1; ; n++) {
+    const copy = n === 1 ? `${base} (copy)` : `${base} (copy ${n})`;
+    if (!used.has(copy.toLowerCase())) return copy;
+  }
+}
+
 /** Every session in a folder and its subfolders. */
 export function allSessions(node: FolderNode): SessionRecord[] {
   return [...node.sessions, ...node.folders.flatMap(allSessions)];

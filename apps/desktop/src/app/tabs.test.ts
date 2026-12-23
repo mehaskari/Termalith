@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { OPEN_WITHOUT_ASKING, asksBeforeOpening } from "./bulkOpen";
+import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, patched, placeNew } from "./tabs";
+
+const tab = (key: number, patch: Partial<Tab> = {}): Tab => ({
+  key,
+  title: `t${key}`,
+  kind: "ssh",
+  open: async () => key,
+  splits: [],
+  direction: "row",
+  terminalId: key,
+  ...patch,
+});
+const keys = (tabs: Tab[]) => tabs.map((t) => t.key);
+
+describe("close others", () => {
+  const tabs = [
+    tab(1),
+    tab(2),
+    tab(3, { ended: true }),
+    tab(4, { kind: "local" }),
+    tab(5, { kind: "editor", dirty: true }),
+    tab(6, { kind: "rdp" }),
+  ];
+
+  it("counts the connections it would end, so the setting can ask", () => {
+    const plan = closeOthersPlan(tabs, 1, true);
+    expect(keys(plan.close)).toEqual([2, 3, 4, 6]);
+    expect(keys(plan.unsaved)).toEqual([5]);
+    expect(plan.connected).toBe(2);
+  });
+
+  it("asks nothing when the setting is off or nothing is connected", () => {
+    expect(closeOthersPlan(tabs, 1, false).connected).toBe(0);
+    expect(closeOthersPlan([tab(1), tab(4, { kind: "local" })], 1, true).connected).toBe(0);
+  });
+});
+
+describe("Mosh tabs", () => {
+  const mosh = tab(1, { kind: "local", sessionId: "ses-1", reconnect: () => {} });
+
+  it("count as connections, unlike local shells", () => {
+    expect(needsCloseConfirm(mosh, true)).toBe(true);
+    expect(needsCloseConfirm(tab(2, { kind: "local" }), true)).toBe(false);
+  });
+
+  it("duplicate as the session, not as a local shell", () => {
+    expect(duplicateKind(mosh)).toBe("session");
+    expect(duplicateKind(tab(2, { kind: "local" }))).toBe("shell");
+    expect(duplicateKind(tab(3, { reconnect: () => {} }))).toBe("session");
+    expect(duplicateKind(tab(4, { kind: "serial", reconnect: () => {} }))).toBeNull();
+    expect(duplicateKind(tab(5, { kind: "tools" }))).toBeNull();
+  });
+});
+
+describe("tab updates", () => {
+  it("keep the array when nothing changes", () => {
+    const tabs = [tab(1, { activity: true }), tab(2)];
+    expect(patched(tabs, 1, { activity: true })).toBe(tabs);
+    expect(patched(tabs, 9, { activity: true })).toBe(tabs);
+    const next = patched(tabs, 2, { ended: true });
+    expect(next[1]?.ended).toBe(true);
+    expect(next[0]).toBe(tabs[0]);
+  });
+
+  it("put a reconnected tab where the old one was", () => {
+    const before = new Set([1, 2, 3]);
+    expect(keys(placeNew([tab(1), tab(3), tab(4)], before, 1))).toEqual([1, 4, 3]);
+    const same = [tab(1), tab(3)];
+    expect(placeNew(same, before, 1)).toBe(same);
+  });
+});
+
+describe("opening many sessions", () => {
+  it("asks above the limit only", () => {
+    expect(asksBeforeOpening(1)).toBe(false);
+    expect(asksBeforeOpening(OPEN_WITHOUT_ASKING)).toBe(false);
+    expect(asksBeforeOpening(OPEN_WITHOUT_ASKING + 1)).toBe(true);
+  });
+});

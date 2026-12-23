@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionRecord } from "../terminal/api";
 import {
   compareSessions,
+  copyName,
   orderAfterDrop,
   authLabel,
   emptyForm,
@@ -435,5 +436,13 @@ describe("old SSH algorithms option", () => {
     expect(noUser.ok && noUser.value.telnetLogin).toBe(false);
     const ssh = parseForm(withProtocol({ ...base, username: "admin" }, "ssh"), o);
     expect(ssh.ok && ssh.value.telnetLogin).toBe(false);
+  });
+});
+
+describe("names of copies", () => {
+  it("number copies instead of repeating a name", () => {
+    expect(copyName("web", ["web"])).toBe("web (copy)");
+    expect(copyName("web", ["web", "Web (Copy)"])).toBe("web (copy 2)");
+    expect(copyName("web (copy 2)", ["web (copy)", "web (copy 2)"])).toBe("web (copy 3)");
   });
 });

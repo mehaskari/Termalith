@@ -95,6 +95,10 @@ older device or a file manager an FTP server.
   - **HTTP** asks only if you turn on **Require a user name and password**
     (off by default, so devices that cannot sign in can still fetch files);
     clients then sign in with HTTP Basic, e.g. `curl -u user:password …`.
+    Without a login, HTTP answers only when the URL uses the IP address or a
+    local name (`my-pc`, `my-pc.local`), so that web pages cannot reach the
+    share through your browser. For another DNS name, use the IP address or
+    turn on the login.
   - **TFTP** has no user name or password: the protocol does not support
     them. Anyone who can reach the port can read the files, so keep **Allow
     other computers** off unless you need it.
@@ -102,11 +106,13 @@ older device or a file manager an FTP server.
   Leave the password empty for a new random one; a chosen password needs at
   least 6 characters. Each running server shows its user name and password
   (**Copy**), or *none* when no login is asked. Anonymous sign-in is not
-  offered.
+  offered. After five wrong logins in a row HTTP and FTP make that address
+  wait, up to 30 seconds; the right password has to wait too.
 - **Allow uploads:** off by default (read-only). When on, clients can upload
   new files and create folders (TFTP write, HTTP `PUT`, e.g. `curl -T
   backup.cfg http://192.168.1.23:8080/`, FTP `put`); an existing file is
-  never replaced, and nothing is ever deleted or renamed.
+  never replaced, and nothing is ever deleted or renamed. While uploads are
+  on, HTML, SVG and XML files open in a browser sandbox.
 - Each running server lists its addresses (**Copy**) and the recent
   requests: client, file, size and result. **Stop** ends it; servers also
   stop when Termalith quits.

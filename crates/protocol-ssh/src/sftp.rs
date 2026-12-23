@@ -458,6 +458,22 @@ impl SftpClient {
             let _ = self.inner.remove_file(&tmp).await;
             return Err(e.into());
         }
+        // Editing another user's file (as root) must not make it root's.
+        // Before the mode: a change of owner can clear mode bits.
+        if let (Ok(old), Ok(new)) = (
+            self.inner.metadata(remote).await,
+            self.inner.metadata(&tmp).await,
+        ) && old.uid.is_some()
+            && old.gid.is_some()
+            && (old.uid, old.gid) != (new.uid, new.gid)
+        {
+            let attrs = russh_sftp::protocol::FileAttributes {
+                uid: old.uid,
+                gid: old.gid,
+                ..Default::default()
+            };
+            let _ = self.inner.set_metadata(&tmp, attrs).await;
+        }
         if let Some(mode) = current.permissions {
             let attrs = russh_sftp::protocol::FileAttributes {
                 permissions: Some(mode & 0o7777),
@@ -548,6 +564,8 @@ mod tests {
     #[derive(Default)]
     struct Disk {
         files: HashMap<String, (Vec<u8>, u32)>,
+        /// Files that do not belong to the logged-in user (0).
+        owners: HashMap<String, (u32, u32)>,
         /// Permissions of the written file at each write.
         while_writing: Vec<u32>,
     }
@@ -617,9 +635,12 @@ mod tests {
         async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
             let disk = self.disk.lock().unwrap();
             let (data, mode) = disk.files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            let (uid, gid) = disk.owners.get(&path).copied().unwrap_or((0, 0));
             Ok(Attrs {
                 id,
                 attrs: FileAttributes {
+                    uid: Some(uid),
+                    gid: Some(gid),
                     size: Some(data.len() as u64),
                     permissions: Some(0o100_000 | mode),
                     ..Default::default()
@@ -638,6 +659,9 @@ mod tests {
             if let Some(m) = attrs.permissions {
                 file.1 = m;
             }
+            if let (Some(uid), Some(gid)) = (attrs.uid, attrs.gid) {
+                disk.owners.insert(path, (uid, gid));
+            }
             Ok(ok(id))
         }
 
@@ -650,6 +674,9 @@ mod tests {
         async fn rename(&mut self, id: u32, a: String, b: String) -> Result<Status, StatusCode> {
             let mut disk = self.disk.lock().unwrap();
             let file = disk.files.remove(&a).ok_or(StatusCode::NoSuchFile)?;
+            if let Some(owner) = disk.owners.remove(&a) {
+                disk.owners.insert(b.clone(), owner);
+            }
             disk.files.insert(b, file);
             Ok(ok(id))
         }
@@ -699,5 +726,27 @@ mod tests {
             assert_eq!(disk.files["/keys"], (b"key".to_vec(), 0o600));
             assert_eq!(disk.files["/s.env"], (b"edited".to_vec(), 0o600));
         }
+    }
+    /// Edited as root (sudo), a file still belongs to who it belonged to.
+    #[tokio::test]
+    async fn replacing_a_file_keeps_its_owner() {
+        let disk = Arc::new(Mutex::new(Disk::default()));
+        {
+            let mut d = disk.lock().unwrap();
+            d.files.insert("/site".into(), (b"old".to_vec(), 0o640));
+            d.owners.insert("/site".into(), (33, 34));
+        }
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        let server = Server {
+            on_open: OnOpen::Applies,
+            disk: Arc::clone(&disk),
+        };
+        russh_sftp::server::run(theirs, server).await;
+        let sftp = SftpClient::new(SftpSession::new(ours).await.unwrap());
+        let stat = sftp.stat("/site").await.unwrap();
+        sftp.replace_file("/site", b"new", &stat).await.unwrap();
+        let disk = disk.lock().unwrap();
+        assert_eq!(disk.files["/site"], (b"new".to_vec(), 0o640));
+        assert_eq!(disk.owners["/site"], (33, 34));
     }
 }

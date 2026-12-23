@@ -13,6 +13,24 @@
   this session's user name**, and saving a key file's passphrase now touch
   only that session. *Connect as…* another user never tries a password saved
   for someone else.
+- **Security: a saved password stays with its server.** If a shared session
+  file changes a session's address, port, protocol or kind of login, the saved
+  password is deleted and asked again, instead of being sent to the new place.
+- **Security: safer file servers.** An HTTP share without a login answers only
+  to its IP address or a local computer name, so a web page cannot reach it
+  through your browser. After five wrong logins HTTP and FTP make that address
+  wait. Silent connections are closed, and uploaded web pages open isolated
+  from the share.
+- **Security, smaller points:** while a private file is replaced over SFTP its
+  new content is never readable by other users of the server; unusual
+  characters in a host are refused for Mosh and external viewers; the data
+  folder is private on macOS and Linux; the update check and shared files
+  never follow a redirect to plain HTTP.
+- **Fixed:** editing another user's file as root made root its owner.
+- **Fixed:** a "One-time password" question was answered with the saved
+  password. You are asked for the code now.
+- **Fixed:** serial settings, keepalive and *Connect directly* of sessions in a
+  shared file were ignored.
 - **Fixed:** a new credential whose password could not be saved stayed in the
   list, so saving it again failed with "already used".
 - **Fixed: importing a Termalith export lost sessions** whose name was also
@@ -22,7 +40,6 @@
   from a shared credential could not be imported at all.
 - **Fixed:** on Windows in languages other than English, a serial port used by
   another program was reported as missing.
-
 - **Documentation:** the user guide, website and README are checked against
   the app and completed: more troubleshooting (serial consoles included),
   backup and moving to another computer, what is stored where, and the 0.8

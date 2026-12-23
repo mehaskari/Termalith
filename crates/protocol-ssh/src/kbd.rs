@@ -55,7 +55,14 @@ pub(crate) fn offers_kbd(result: &AuthResult) -> bool {
 
 fn is_password_prompt(p: &KbdPrompt) -> bool {
     let t = p.text.to_lowercase();
-    !p.echo && (t.contains("password") || t.contains("passphrase"))
+    // "One-time password:" wants a code; the saved password would only use
+    // up a try (and tell it to a second-factor service).
+    let code = [
+        "one-time", "one time", "onetime", "otp", "token", "passcode",
+    ]
+    .iter()
+    .any(|w| t.contains(w));
+    !p.echo && !code && (t.contains("password") || t.contains("passphrase"))
 }
 
 /// Runs keyboard-interactive authentication. `password` answers at most one
@@ -136,7 +143,14 @@ mod tests {
         };
         assert!(is_password_prompt(&p("Password: ", false)));
         assert!(is_password_prompt(&p("admin@host's password:", false)));
-        assert!(!is_password_prompt(&p("Verification code: ", false)));
+        for code in [
+            "Verification code: ",
+            "One-time password (OATH) for `me': ",
+            "One Time Password: ",
+            "Password + Token: ",
+        ] {
+            assert!(!is_password_prompt(&p(code, false)), "{code}");
+        }
         assert!(
             !is_password_prompt(&p("Password: ", true)),
             "echoed prompts are not secrets"

@@ -294,7 +294,7 @@ const FileList = memo(function FileList({
   }, [limit, entries.length, path]);
   return (
     <ul
-      className="files-list"
+      className="files-list remote-files"
       aria-busy={loading}
       aria-label={path ? `Files in ${path} (Alt+Up or Backspace: parent folder)` : "Files"}
       onKeyDown={on.key}

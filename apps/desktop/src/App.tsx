@@ -1433,7 +1433,7 @@ export function App() {
               <button type="button" onClick={() => setConfirmQuit(null)}>
                 Keep open
               </button>
-              <button type="button" className="danger" autoFocus onClick={() => void quitApp()}>
+              <button type="button" className="danger" onClick={() => void quitApp()}>
                 Quit
               </button>
             </>
@@ -1458,7 +1458,6 @@ export function App() {
               <button
                 type="button"
                 className="danger"
-                autoFocus
                 onClick={() => {
                   setConfirmOthers(null);
                   closeOthers(confirmOthers, true);
@@ -1480,7 +1479,7 @@ export function App() {
           onCancel={() => setConfirmOpen(null)}
           actions={
             <>
-              <button type="button" autoFocus onClick={() => setConfirmOpen(null)}>
+              <button type="button" onClick={() => setConfirmOpen(null)}>
                 Cancel
               </button>
               <button
@@ -1514,7 +1513,6 @@ export function App() {
               <button
                 type="button"
                 className="danger"
-                autoFocus
                 onClick={() => {
                   closeTab(confirmClose.key);
                   setConfirmClose(null);

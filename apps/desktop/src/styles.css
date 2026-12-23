@@ -3848,10 +3848,10 @@ kbd {
 
 /* Large folders: rows out of view cost no layout. The open menu hangs out of
    its row, and focus rings stay inside, as such rows clip their content. */
-.files-list > li:not(.menu-open, .files-empty) {
+.remote-files > li:not(.menu-open, .files-empty) {
   content-visibility: auto;
   contain-intrinsic-size: auto 28px;
 }
-.files-list button:focus-visible {
+.remote-files button:focus-visible {
   outline-offset: -2px;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextIndex, radioIndex } from "./menuKeys";
+import { menuPoint, nextIndex, radioIndex } from "./menuKeys";
 
 describe("nextIndex", () => {
   it("moves and wraps", () => {
@@ -41,5 +41,17 @@ describe("radioIndex", () => {
   it("ignores other keys and empty groups", () => {
     expect(radioIndex("Enter", 0, row)).toBeNull();
     expect(radioIndex("ArrowRight", 0, [])).toBeNull();
+  });
+});
+
+describe("menuPoint", () => {
+  const button = { getBoundingClientRect: () => ({ left: 40, bottom: 90 }) };
+  const at = (type: string, detail: number, clientX: number, clientY: number) =>
+    menuPoint({ type, detail, clientX, clientY, currentTarget: button });
+
+  it("follows the pointer, but goes below a button pressed with the keyboard", () => {
+    expect(at("click", 1, 50, 80)).toEqual({ x: 50, y: 80 });
+    expect(at("contextmenu", 0, 50, 80)).toEqual({ x: 50, y: 80 });
+    expect(at("click", 0, 0, 0)).toEqual({ x: 40, y: 90 });
   });
 });

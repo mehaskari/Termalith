@@ -56,6 +56,20 @@ export function radioKeyDown(e: React.KeyboardEvent<HTMLElement>): void {
   items[i]?.click();
 }
 
+/**
+ * Where a menu opens for a click: at the pointer, or below the button when
+ * it was pressed with the keyboard, as such a click is at 0,0.
+ */
+export function menuPoint(
+  e: Pick<React.MouseEvent, "type" | "detail" | "clientX" | "clientY"> & {
+    currentTarget: { getBoundingClientRect: () => { left: number; bottom: number } };
+  },
+): { x: number; y: number } {
+  if (e.type !== "click" || e.detail > 0) return { x: e.clientX, y: e.clientY };
+  const r = e.currentTarget.getBoundingClientRect();
+  return { x: r.left, y: r.bottom };
+}
+
 /** onKeyDown for a menu element. */
 export function menuKeyDown(e: React.KeyboardEvent<HTMLElement>, close: () => void): void {
   const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];

@@ -3,7 +3,7 @@ import type { SessionIcon, SessionRecord } from "../terminal/api";
 import { useHandlers } from "../app/useHandlers";
 import { Dialog } from "./Dialog";
 import { Icon, type LinkState, LinkLight, ProtocolBadge } from "./icons";
-import { focusFirstItem, menuKeyDown } from "./menuKeys";
+import { focusFirstItem, menuKeyDown, menuPoint } from "./menuKeys";
 import { MoveDialog } from "./MoveDialog";
 import { IconPicker, SessionIconGlyph } from "./sessionIcons";
 import {
@@ -429,7 +429,8 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   const openMenu = (e: React.MouseEvent, items: MenuItem[]) => {
     e.preventDefault();
     e.stopPropagation();
-    openMenuAt(e.clientX, e.clientY, items);
+    const { x, y } = menuPoint(e);
+    openMenuAt(x, y, items);
   };
   /** Shift+F10 or the context-menu key opens the row's menu below it. */
   const menuKey = (e: React.KeyboardEvent<HTMLElement>, items: () => MenuItem[]) => {

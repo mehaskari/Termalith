@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useReportUse } from "../app/useIdleLock";
 import { useTheme } from "../app/useTheme";
 import { TerminalView } from "../terminal/TerminalView";
 import { DEFAULT_SETTINGS, type Settings, type TerminalId, getSettings, movedTerminal } from "../terminal/api";
@@ -23,6 +24,8 @@ export function MovedTerminal({ id }: { id: TerminalId }) {
   const [command, setCommand] = useState<{ seq: number; action: "find" | "copy" | "paste" | "save" } | undefined>();
   const theme = useTheme(settings?.theme ?? DEFAULT_SETTINGS.theme);
   const open = useMemo(() => movedTerminal(id), [id]);
+  // Working here keeps saved passwords from locking (idle lock).
+  useReportUse();
   const label = document.title.replace(/ — Termalith$/, "") || "terminal";
 
   useEffect(() => {

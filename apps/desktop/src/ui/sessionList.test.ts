@@ -3,6 +3,7 @@ import type { SessionRecord } from "../terminal/api";
 import {
   compareSessions,
   copyName,
+  sortedByHand,
   orderAfterDrop,
   authLabel,
   emptyForm,
@@ -444,5 +445,15 @@ describe("names of copies", () => {
     expect(copyName("web", ["web"])).toBe("web (copy)");
     expect(copyName("web", ["web", "Web (Copy)"])).toBe("web (copy 2)");
     expect(copyName("web (copy 2)", ["web (copy)", "web (copy 2)"])).toBe("web (copy 3)");
+  });
+});
+
+describe("sorted by hand", () => {
+  it("says so for the folder itself, the top level included", () => {
+    const list = [{ ...s("a", null), position: 0 }, s("b", "Lab"), { ...s("c", "Lab/Core"), position: 1 }];
+    expect(sortedByHand(list, "")).toBe(true);
+    expect(sortedByHand(list, "Lab")).toBe(false);
+    expect(sortedByHand(list, "lab / core")).toBe(true);
+    expect(sortedByHand([s("a", null)], "")).toBe(false);
   });
 });

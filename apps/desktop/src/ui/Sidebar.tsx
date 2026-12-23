@@ -20,7 +20,7 @@ import {
   normalizeFolder,
   opensTerminal,
   parentFolder,
-  targetLabel, compareSessions, orderAfterDrop } from "./sessionList";
+  targetLabel, compareSessions, orderAfterDrop, sortedByHand } from "./sessionList";
 
 const COLLAPSED_KEY = "termalith.collapsedFolders";
 const FAVORITES = "\u0000favorites";
@@ -475,6 +475,10 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   const rowMenu = (s: SessionRecord): MenuItem[] =>
     selected.has(s.id) && selected.size > 1 ? bulkMenu(selectedSessions) : sessionMenu(s);
 
+  /** Back to sorting by name for sessions outside folders, which have no folder menu. */
+  const sortTopLevel = (): MenuItem[] =>
+    sortedByHand(p.sessions, "") ? [{ label: "Sort top level by name", run: () => p.onReorder(null, []) }] : [];
+
   const sessionMenu = (s: SessionRecord): MenuItem[] => [
     { label: "Connect", run: () => p.onConnect(s) },
     ...((s.protocol ?? "ssh") === "ssh" && !s.mosh ? [{ label: "Connect as…", run: () => p.onConnectAs(s) }] : []),
@@ -484,6 +488,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
     { label: s.shared ? "Duplicate as my session" : "Duplicate", run: () => p.onDuplicate(s) },
     { label: s.favorite ? "Remove from favorites" : "Add to favorites", run: () => p.onToggleFavorite(s) },
     ...(s.shared ? [] : [{ label: "Move to folder…", run: () => setMoving({ kind: "session", session: s }) }]),
+    ...(normalizeFolder(s.folder) === "" ? sortTopLevel() : []),
     ...(s.hasSavedSecret ? [{ label: "Forget saved password", run: () => p.onForgetSecret(s) }] : []),
     ...(s.shared ? [] : ["sep" as const, { label: "Delete…", run: () => p.onDelete(s), danger: true }]),
   ];
@@ -506,7 +511,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         : []),
       "sep",
       ...(inside.length > 0 ? [{ label: `Export folder (${inside.length})…`, run: () => p.onExportFolder(node.path) }] : []),
-      ...(node.sessions.some((x) => x.position !== null && x.position !== undefined)
+      ...(sortedByHand(p.sessions, node.path)
         ? [{ label: "Sort by name", run: () => p.onReorder(node.path, []) }]
         : []),
       { label: "Icon…", run: () => setIconFor(node.path) },
@@ -843,6 +848,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
           openMenu(e, [
             { label: "New session…", run: () => p.onNew() },
             { label: "New folder", run: () => startNewFolder("") },
+            ...sortTopLevel(),
           ])
         }
       >

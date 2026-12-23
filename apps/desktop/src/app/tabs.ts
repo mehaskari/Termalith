@@ -39,13 +39,17 @@ export function linkState(
   return t.terminalId === undefined ? "wait" : "up";
 }
 
+/** A Mosh session: its client runs in a local terminal, but it is a connection to a saved session. */
+export function isMosh(t: Pick<Tab, "kind" | "sessionId">): boolean {
+  return t.kind === "local" && t.sessionId !== undefined;
+}
+
 /** Whether closing `t` should ask first: the setting is on and a remote connection is open. */
 export function needsCloseConfirm(
   t: Pick<Tab, "kind" | "terminalId" | "ended" | "reconnectAt" | "desktop" | "desktopError" | "sessionId">,
   confirmClose: boolean,
 ): boolean {
-  // Mosh runs in a local terminal, but on a saved session: a connection too.
-  return confirmClose && (t.kind !== "local" || t.sessionId !== undefined) && linkState(t) === "up";
+  return confirmClose && (t.kind !== "local" || isMosh(t)) && linkState(t) === "up";
 }
 
 /**
@@ -69,12 +73,19 @@ export function closeOthersPlan(
 
 /**
  * What "Duplicate" opens for a tab: another local shell, a new connection to
- * the same session (SSH, and Mosh, which runs in a local terminal), or
- * nothing.
+ * the same session (SSH and Mosh), or nothing.
  */
 export function duplicateKind(t: Pick<Tab, "kind" | "sessionId" | "reconnect">): "shell" | "session" | null {
-  if (t.kind === "local" && t.sessionId === undefined) return "shell";
-  return (t.kind === "local" || t.kind === "ssh") && t.reconnect ? "session" : null;
+  if (t.kind === "local" && !isMosh(t)) return "shell";
+  return (isMosh(t) || t.kind === "ssh") && t.reconnect ? "session" : null;
+}
+
+/**
+ * What a new split pane runs: a shell on the same SSH connection or a local
+ * shell; for Mosh the session again, as Mosh cannot share a connection.
+ */
+export function splitOpener(t: Pick<Tab, "kind" | "sessionId" | "open">, source: TerminalId): Opener {
+  return isMosh(t) ? t.open : splitTerminal(source);
 }
 
 /** `tabs` with `patch` applied to tab `key`; the same array when nothing changes, so nothing renders. */
@@ -199,7 +210,7 @@ export function useTabs() {
     const source = tab.terminalId;
     // A grid fills up to four panes; a row or column adds one.
     const added = direction === "grid" ? Math.max(0, GRID_PANES - 1 - tab.splits.length) : 1;
-    const panes = Array.from({ length: added }, () => ({ key: nextKey.current++, open: splitTerminal(source) }));
+    const panes = Array.from({ length: added }, () => ({ key: nextKey.current++, open: splitOpener(tab, source) }));
     setTabs((t) =>
       t.map((x) => (x.key === tab.key ? { ...x, direction, splits: [...x.splits, ...panes] } : x)),
     );

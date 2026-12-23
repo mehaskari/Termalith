@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OPEN_WITHOUT_ASKING, asksBeforeOpening } from "./bulkOpen";
-import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, patched, placeNew, sameLinks, sessionLinks } from "./tabs";
+import { type Tab, closeOthersPlan, duplicateKind, needsCloseConfirm, patched, placeNew, sameLinks, sessionLinks, splitOpener } from "./tabs";
 
 const tab = (key: number, patch: Partial<Tab> = {}): Tab => ({
   key,
@@ -51,6 +51,17 @@ describe("Mosh tabs", () => {
     expect(duplicateKind(tab(3, { reconnect: () => {} }))).toBe("session");
     expect(duplicateKind(tab(4, { kind: "serial", reconnect: () => {} }))).toBeNull();
     expect(duplicateKind(tab(5, { kind: "tools" }))).toBeNull();
+  });
+});
+
+describe("split panes", () => {
+  it("of a Mosh tab open the session again, others share the terminal's connection", () => {
+    const mosh = tab(1, { kind: "local", sessionId: "ses-1" });
+    expect(splitOpener(mosh, 1)).toBe(mosh.open);
+    const shell = tab(2, { kind: "local" });
+    expect(splitOpener(shell, 2)).not.toBe(shell.open);
+    const ssh = tab(3, { sessionId: "ses-1" });
+    expect(splitOpener(ssh, 3)).not.toBe(ssh.open);
   });
 });
 

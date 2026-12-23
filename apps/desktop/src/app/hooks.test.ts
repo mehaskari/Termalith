@@ -4,7 +4,7 @@ import type { Tab } from "./tabs";
 import { released, withDesktopStates } from "./useTabLifecycle";
 import { legacyQuestion, loginQuestion, retryReason } from "./useConnections";
 import { nthTab, zoomedFontSize } from "./useShortcuts";
-import { idleExpired } from "./useIdleLock";
+import { idleExpired, throttled } from "./useIdleLock";
 import { AUTO_LOCK_CHOICES } from "../ui/SettingsDialog";
 
 const desktop = (id: number, state: Partial<DesktopInfo> = {}): DesktopInfo =>
@@ -117,6 +117,20 @@ describe("idle lock", () => {
     expect(idleExpired(0, 14 * 60_000, 15)).toBe(false);
     expect(idleExpired(0, 15 * 60_000, 15)).toBe(true);
     expect(idleExpired(0, 10 * 24 * 3_600_000, 0)).toBe(false);
+  });
+  it("hears from other windows at once, then not more often than needed", () => {
+    let now = 1000;
+    let sent = 0;
+    const report = throttled(() => sent++, 10_000, () => now);
+    report();
+    report();
+    expect(sent).toBe(1);
+    now += 9_999;
+    report();
+    expect(sent).toBe(1);
+    now += 1;
+    report();
+    expect(sent).toBe(2);
   });
   it("offers the choices the backend accepts", () => {
     expect(AUTO_LOCK_CHOICES[0]).toEqual([0, "Never"]);

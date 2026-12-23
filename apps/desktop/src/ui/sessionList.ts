@@ -174,6 +174,12 @@ export function compareSessions(
   return BY_NAME.compare(a.name, b.name);
 }
 
+/** Whether the sessions right in `folder` ("" = top level) were sorted by hand. */
+export function sortedByHand(sessions: SessionRecord[], folder: string): boolean {
+  const path = normalizeFolder(folder).toLowerCase();
+  return sessions.some((s) => (s.position ?? null) !== null && normalizeFolder(s.folder).toLowerCase() === path);
+}
+
 /**
  * The order of a folder's sessions after dropping `moved` before or after
  * `target` (ids). `siblings` are the target folder's sessions in their

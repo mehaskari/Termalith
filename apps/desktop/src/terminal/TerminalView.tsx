@@ -116,7 +116,7 @@ export function TerminalView({
   const shown = useRef({ active, reported: false });
   shown.current.active = active;
   if (active) shown.current.reported = false;
-  // Pastes that need a look first (Settings → warn before risky pastes).
+  // Pastes that need a look first (“Warn before risky pastes”).
   const [pendingPaste, setPendingPaste] = useState<{ text: string; reasons: string[] } | null>(null);
   const warnPaste = useRef(settings.pasteWarning);
   warnPaste.current = settings.pasteWarning;
@@ -549,7 +549,7 @@ export function TerminalView({
             ))}
           </ul>
           <pre className="paste-preview">{revealHidden(pendingPaste.text)}</pre>
-          <p className="hint">Settings → “Warn before pasting several lines or risky text” turns this off.</p>
+          <p className="hint">Settings → Terminal → “Warn before risky pastes” turns this off.</p>
         </Dialog>
       )}
       {findOpen && (

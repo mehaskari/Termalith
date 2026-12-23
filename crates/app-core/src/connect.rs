@@ -661,7 +661,7 @@ impl Connector {
     /// The configured proxy with its login (password from the OS store),
     /// or `None` for direct connections.
     pub async fn proxy(&self) -> Result<Option<protocol_ssh::Proxy>, AppError> {
-        let Some(p) = self.sessions.settings()?.proxy else {
+        let Some(p) = self.sessions.proxy_setting()? else {
             return Ok(None);
         };
         let password = match self.sessions.proxy_credential()? {

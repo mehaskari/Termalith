@@ -724,6 +724,8 @@ impl SessionStore {
             std::fs::create_dir_all(dir).map_err(|e| AppError::Db(e.to_string()))?;
         }
         let mut conn = Connection::open(path)?;
+        // Before anything is written: WAL mode changes the file, too.
+        crate::migrations::refuse_newer(&conn)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // A copy of the old database first, in case a migration goes wrong.
         crate::migrations::backup_before_migration(&conn, path)?;

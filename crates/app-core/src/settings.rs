@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use credential_store::CredentialRef;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
 use crate::sessions::{AuthMethod, SessionId, SessionInput, SessionProtocol, SessionStore};
@@ -52,13 +53,15 @@ pub enum ProxyType {
 }
 
 /// Proxy for outgoing SSH and Telnet connections (first hop only).
+/// An option this version does not know is refused, not dropped: it may be
+/// about how the login is protected.
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
     ts(export, export_to = "../../../apps/desktop/src/generated/")
 )]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxySetting {
     pub kind: ProxyType,
     pub host: String,
@@ -70,6 +73,27 @@ pub struct ProxySetting {
 }
 
 impl ProxySetting {
+    fn validate(&self) -> Result<(), AppError> {
+        let h = self.host.trim();
+        if h.is_empty()
+            || h.len() > 253
+            || h.starts_with('-')
+            || h.chars().any(|c| c.is_whitespace() || c.is_control())
+            || self.port == 0
+        {
+            return Err(AppError::invalid("proxy", "enter a host and a port"));
+        }
+        if let Some(u) = &self.username
+            && (u.len() > 255 || u.chars().any(char::is_control))
+        {
+            return Err(AppError::invalid(
+                "proxy user name",
+                "too long or contains control characters",
+            ));
+        }
+        Ok(())
+    }
+
     /// The proxy with its login, when a user name is set.
     pub fn to_proxy(&self, password: Option<Zeroizing<String>>) -> protocol_ssh::Proxy {
         let username = self
@@ -170,6 +194,9 @@ pub const MAX_HIGHLIGHT_WORDS: usize = 50;
 /// Longest idle time before saved passwords lock: a day.
 pub const MAX_AUTO_LOCK_MINUTES: u16 = 24 * 60;
 
+/// Used when another version stored an idle time this one cannot read.
+const UNKNOWN_AUTO_LOCK_MINUTES: u16 = 15;
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -265,23 +292,7 @@ impl Settings {
             return Err(AppError::invalid("terminal colors", "unknown scheme"));
         }
         if let Some(p) = &self.proxy {
-            let h = p.host.trim();
-            if h.is_empty()
-                || h.len() > 253
-                || h.starts_with('-')
-                || h.chars().any(|c| c.is_whitespace() || c.is_control())
-                || p.port == 0
-            {
-                return Err(AppError::invalid("proxy", "enter a host and a port"));
-            }
-            if let Some(u) = &p.username
-                && (u.len() > 255 || u.chars().any(char::is_control))
-            {
-                return Err(AppError::invalid(
-                    "proxy user name",
-                    "too long or contains control characters",
-                ));
-            }
+            p.validate()?;
         }
         if !(100..=100_000).contains(&self.scrollback) {
             return Err(AppError::invalid("scrollback", "must be 100-100000 lines"));
@@ -294,30 +305,107 @@ const SETTINGS_KEY: &str = "app";
 /// Reference to the proxy password in the OS credential store.
 const PROXY_CREDENTIAL_KEY: &str = "proxy_credential";
 
+/// Reads stored settings. A value this version does not know (another
+/// version wrote it) costs only that setting, which gets its default.
+fn read_settings(json: &str) -> Settings {
+    if let Ok(s) = serde_json::from_str::<Settings>(json)
+        && s.validate().is_ok()
+    {
+        return s;
+    }
+    let stored: Map<String, Value> = serde_json::from_str(json).unwrap_or_default();
+    let mut good = Settings::default();
+    for (key, value) in stored {
+        let Ok(Value::Object(mut next)) = serde_json::to_value(&good) else {
+            continue;
+        };
+        let is_number = value.is_u64();
+        next.insert(key.clone(), value);
+        match serde_json::from_value::<Settings>(Value::Object(next)) {
+            Ok(s) if s.validate().is_ok() => good = s,
+            // The default is "never": keep locking instead.
+            _ if key == "autoLockMinutes" => {
+                good.auto_lock_minutes = if is_number {
+                    MAX_AUTO_LOCK_MINUTES
+                } else {
+                    UNKNOWN_AUTO_LOCK_MINUTES
+                };
+            }
+            _ => {}
+        }
+    }
+    good
+}
+
 impl SessionStore {
-    /// Stored settings; defaults for anything missing or unreadable.
-    pub fn settings(&self) -> Result<Settings, AppError> {
-        let raw: Option<String> = self
+    fn stored_settings(&self) -> Result<Option<String>, AppError> {
+        Ok(self
             .conn()
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
                 [SETTINGS_KEY],
                 |r| r.get(0),
             )
-            .optional()?;
-        Ok(raw
-            .and_then(|v| serde_json::from_str::<Settings>(&v).ok())
-            .filter(|s| s.validate().is_ok())
+            .optional()?)
+    }
+
+    /// Stored settings; defaults for anything missing or unreadable (for
+    /// the proxy see [`Self::proxy_setting`]).
+    pub fn settings(&self) -> Result<Settings, AppError> {
+        Ok(self
+            .stored_settings()?
+            .map(|json| read_settings(&json))
             .unwrap_or_default())
+    }
+
+    /// The `proxy` value as stored, when there is one this version cannot
+    /// use, and why.
+    fn unreadable_proxy(&self) -> Result<Option<(Value, String)>, AppError> {
+        let stored = self
+            .stored_settings()?
+            .and_then(|json| serde_json::from_str::<Map<String, Value>>(&json).ok())
+            .and_then(|mut all| all.remove("proxy"));
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let why = match serde_json::from_value::<Option<ProxySetting>>(stored.clone()) {
+            Ok(None) => return Ok(None),
+            Ok(Some(p)) => match p.validate() {
+                Ok(()) => return Ok(None),
+                Err(e) => e.to_string(),
+            },
+            Err(e) => e.to_string(),
+        };
+        Ok(Some((stored, why)))
+    }
+
+    /// The proxy to connect through. One that is set but unreadable is an
+    /// error: connecting without it would go around it unnoticed.
+    pub fn proxy_setting(&self) -> Result<Option<ProxySetting>, AppError> {
+        if let Some((_, why)) = self.unreadable_proxy()? {
+            return Err(AppError::invalid(
+                "proxy",
+                format!(
+                    "this version cannot use the saved one ({why}). Choose a proxy in Settings → Proxy and save; after that it can also be turned off"
+                ),
+            ));
+        }
+        Ok(self.settings()?.proxy)
     }
 
     pub fn save_settings(&self, s: &Settings) -> Result<(), AppError> {
         s.validate()?;
-        let json = serde_json::to_string(s).map_err(|e| AppError::Db(e.to_string()))?;
+        let mut json = serde_json::to_value(s).map_err(|e| AppError::Db(e.to_string()))?;
+        // The caller saw "no proxy": only choosing another one replaces it.
+        if s.proxy.is_none()
+            && let Some((stored, _)) = self.unreadable_proxy()?
+        {
+            json["proxy"] = stored;
+        }
         self.conn().execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![SETTINGS_KEY, json],
+            params![SETTINGS_KEY, json.to_string()],
         )?;
         Ok(())
     }
@@ -353,12 +441,15 @@ impl SessionStore {
 // ---------------------------------------------------------------- export
 
 pub const EXPORT_FORMAT: &str = "termalith-sessions";
+/// Readers ignore fields they do not know and refuse a higher version. So
+/// raise it when a file must not be read without its new field (one that
+/// protects the connection, or changes what another field means).
 pub const EXPORT_VERSION: u32 = 1;
 /// Refuse absurdly large imports (pasted text).
 pub const MAX_IMPORT_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_IMPORT_SESSIONS: usize = 10_000;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportFile {
     format: String,
@@ -508,56 +599,73 @@ pub fn export_sessions_in(store: &SessionStore, folder: Option<&str>) -> Result<
     serde_json::to_string_pretty(&file).map_err(|e| AppError::Db(e.to_string()))
 }
 
-/// Imports sessions from [`export_sessions`] output. Existing names are
-/// skipped; every entry is validated like a manually created session.
-/// The sessions of an export file as inputs, with each one's jump host by
-/// name (for shared session files; same checks as an import).
-pub(crate) fn parse_export(json: &str) -> Result<Vec<(SessionInput, Option<String>)>, AppError> {
+/// The sessions of an export file. The version is looked at first, so a
+/// newer file is refused for what it is, whatever else changed in it.
+fn read_export(json: &str) -> Result<Vec<ExportedSession>, AppError> {
+    #[derive(Deserialize)]
+    struct Header {
+        format: String,
+        version: u64,
+    }
+    #[derive(Deserialize)]
+    struct Body {
+        sessions: Vec<Value>,
+    }
+    let refuse = |reason: String| AppError::invalid("session file", reason);
+    let foreign = |e: serde_json::Error| refuse(format!("not a Termalith session export: {e}"));
     if json.len() > MAX_IMPORT_BYTES {
-        return Err(AppError::invalid("session file", "file is too large"));
+        return Err(refuse("file is too large".into()));
     }
-    let file: ExportFile = serde_json::from_str(json)
-        .map_err(|e| AppError::invalid("session file", format!("not a Termalith export: {e}")))?;
-    if file.format != EXPORT_FORMAT || file.version > EXPORT_VERSION {
-        return Err(AppError::invalid(
-            "session file",
-            "not a Termalith session export this version can read",
-        ));
+    let header: Header = serde_json::from_str(json).map_err(foreign)?;
+    if header.format != EXPORT_FORMAT {
+        return Err(refuse("not a Termalith session export".into()));
     }
-    Ok(file
-        .sessions
+    if header.version > u64::from(EXPORT_VERSION) {
+        return Err(refuse(format!(
+            "made by a newer version of Termalith (format {}, this version reads {EXPORT_VERSION}); update Termalith to use it",
+            header.version
+        )));
+    }
+    let body: Body = serde_json::from_str(json).map_err(foreign)?;
+    if body.sessions.len() > MAX_IMPORT_SESSIONS {
+        return Err(refuse("too many sessions".into()));
+    }
+    body.sessions
+        .into_iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let name = match entry.get("name").and_then(Value::as_str) {
+                Some(name) => format!("\"{name}\""),
+                None => format!("session {}", i + 1),
+            };
+            serde_json::from_value(entry).map_err(|e| {
+                refuse(format!(
+                    "{name} needs a newer version of Termalith or is damaged ({e})"
+                ))
+            })
+        })
+        .collect()
+}
+
+/// The sessions of an export file as inputs, with each one's jump host by
+/// name (for shared session files).
+pub(crate) fn parse_export(json: &str) -> Result<Vec<(SessionInput, Option<String>)>, AppError> {
+    Ok(read_export(json)?
         .iter()
         .map(|s| (to_input(s), s.jump_via.clone()))
         .collect())
 }
 
+/// Imports sessions from [`export_sessions`] output. Existing names are
+/// skipped; every entry is validated like a manually created session.
 pub fn import_sessions(store: &SessionStore, json: &str) -> Result<ImportReport, AppError> {
-    if json.len() > MAX_IMPORT_BYTES {
-        return Err(AppError::invalid("import", "file is too large"));
-    }
-    let file: ExportFile = serde_json::from_str(json)
-        .map_err(|e| AppError::invalid("import", format!("not a Termalith export: {e}")))?;
-    if file.format != EXPORT_FORMAT {
-        return Err(AppError::invalid(
-            "import",
-            "not a Termalith session export",
-        ));
-    }
-    if file.version > EXPORT_VERSION {
-        return Err(AppError::invalid(
-            "import",
-            format!("made by a newer version (format v{})", file.version),
-        ));
-    }
-    if file.sessions.len() > MAX_IMPORT_SESSIONS {
-        return Err(AppError::invalid("import", "too many sessions"));
-    }
+    let sessions = read_export(json)?;
     // Exports of 0.8 left the access key out if it came from a shared
     // credential: such an entry is skipped, not the whole file refused.
     let no_key =
         |s: &ExportedSession| s.protocol == crate::SessionProtocol::S3 && s.username.is_empty();
     // Validate everything first so a bad entry doesn't leave a half import.
-    for s in file.sessions.iter().filter(|s| !no_key(s)) {
+    for s in sessions.iter().filter(|s| !no_key(s)) {
         to_input(s)
             .validate()
             .map_err(|e| AppError::invalid("import", format!("{}: {e}", s.name)))?;
@@ -575,7 +683,7 @@ pub fn import_sessions(store: &SessionStore, json: &str) -> Result<ImportReport,
             .collect();
         let mut report = ImportReport::default();
         let mut created = Vec::new();
-        for s in &file.sessions {
+        for s in &sessions {
             if no_key(s) {
                 report.skipped.push(format!("{} (no access key)", s.name));
                 continue;

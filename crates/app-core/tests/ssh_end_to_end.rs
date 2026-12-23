@@ -804,6 +804,76 @@ async fn dropped_folder_uploads_with_its_subfolders() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_download_tried_again_replaces_no_other_file() {
+    use app_core::{Download, TransferEvent, Transfers};
+    let Some(r) = rig() else { return };
+    let session = trusted_connection(&r).await;
+    let (sink, _c) = collector();
+    let id = r
+        .hub
+        .open_ssh(session, TerminalSize::new(80, 24).unwrap(), sink)
+        .await
+        .unwrap();
+    let size = 48 * 1024 * 1024usize;
+    for (dir, byte) in [("a", 1u8), ("b", 2)] {
+        std::fs::create_dir_all(r.sshd.path(dir)).unwrap();
+        std::fs::write(r.sshd.path(dir).join("app.log"), vec![byte; size]).unwrap();
+    }
+    let sftp = r.hub.sftp(id).await.unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let transfers = Arc::new(Transfers::default());
+    let (from_a, from_b) = (r.sshd.remote("a"), r.sshd.remote("b"));
+    let request = |remote_dir| Download {
+        remote_dir,
+        name: "app.log",
+        size: Some(size as u64),
+        dest_dir: dest.path().to_path_buf(),
+        connection: "c",
+    };
+
+    // The first download is cancelled on its way…
+    let (sink, mut rx) = event_sink();
+    let first = transfers
+        .start_download(sftp.clone(), request(&from_a), sink)
+        .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            TransferEvent::Progress { .. } => {
+                transfers.cancel(first);
+            }
+            TransferEvent::Queued => {}
+            TransferEvent::Cancelled => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    while transfers.active_count() > 0 {
+        tokio::task::yield_now().await;
+    }
+    // …another file takes its name, and then it is tried again.
+    let (sink, mut rx) = event_sink();
+    transfers
+        .start_download(sftp.clone(), request(&from_b), sink)
+        .unwrap();
+    assert!(matches!(
+        wait_event(&mut rx).await,
+        TransferEvent::Done { .. }
+    ));
+    let (sink, mut rx) = event_sink();
+    transfers.retry(first, sink).unwrap();
+    assert!(matches!(
+        wait_event(&mut rx).await,
+        TransferEvent::Done { .. }
+    ));
+    let first_byte = |name: &str| std::fs::read(dest.path().join(name)).unwrap()[0];
+    assert_eq!(first_byte("app.log"), 2);
+    assert_eq!(first_byte("app (1).log"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn paused_download_continues_where_it_stopped() {
     use app_core::{Download, TransferEvent, Transfers};
     let Some(r) = rig() else { return };

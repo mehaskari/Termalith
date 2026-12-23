@@ -3995,6 +3995,7 @@ name = "network-tools"
 version = "0.8.2"
 dependencies = [
  "if-addrs",
+ "nix 0.28.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

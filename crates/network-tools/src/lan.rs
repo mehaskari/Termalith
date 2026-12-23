@@ -16,6 +16,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::ToolError;
+use crate::limits::{out_of_handles, sockets_for_scan};
 
 /// Ports tried on every address (SSH, Telnet, HTTP(S), SMB, RDP, VNC…).
 pub const LAN_PORTS: [u16; 10] = [22, 23, 80, 443, 445, 139, 3389, 5900, 8080, 8443];
@@ -85,6 +86,17 @@ pub fn local_subnet_guess() -> Option<String> {
     }
 }
 
+/// Connects like `TcpStream::connect`, waiting for a free handle when the
+/// process has none left (a host must not look absent because of that).
+async fn connect(addr: SocketAddr) -> std::io::Result<tokio::net::TcpStream> {
+    loop {
+        match tokio::net::TcpStream::connect(addr).await {
+            Err(e) if out_of_handles(&e) => tokio::time::sleep(Duration::from_millis(50)).await,
+            r => return r,
+        }
+    }
+}
+
 /// Probes every host of `hosts` and reports each one that answers.
 pub async fn scan_lan(
     hosts: Vec<Ipv4Addr>,
@@ -93,6 +105,8 @@ pub async fn scan_lan(
     mut on_host: impl FnMut(LanHost) + Send,
 ) {
     let slots = Arc::new(Semaphore::new(LAN_CONCURRENCY));
+    let sockets = sockets_for_scan(LAN_CONCURRENCY * LAN_PORTS.len());
+    let sockets = Arc::new(Semaphore::new(sockets));
     let mut tasks = JoinSet::new();
     for ip in hosts {
         let permit = tokio::select! {
@@ -102,8 +116,9 @@ pub async fn scan_lan(
                 Err(_) => break,
             },
         };
+        let sockets = Arc::clone(&sockets);
         tasks.spawn(async move {
-            let result = probe_host(ip, timeout).await;
+            let result = probe_host(ip, timeout, &sockets).await;
             drop(permit);
             result
         });
@@ -128,15 +143,13 @@ pub async fn scan_lan(
     }
 }
 
-async fn probe_host(ip: Ipv4Addr, timeout: Duration) -> Option<LanHost> {
+async fn probe_host(ip: Ipv4Addr, timeout: Duration, sockets: &Arc<Semaphore>) -> Option<LanHost> {
     let mut probes = JoinSet::new();
     for port in LAN_PORTS {
+        let sockets = Arc::clone(sockets);
         probes.spawn(async move {
-            let r = tokio::time::timeout(
-                timeout,
-                tokio::net::TcpStream::connect(SocketAddr::from((ip, port))),
-            )
-            .await;
+            let _socket = sockets.acquire_owned().await;
+            let r = tokio::time::timeout(timeout, connect(SocketAddr::from((ip, port)))).await;
             match r {
                 Ok(Ok(_)) => (port, true, true),
                 // Refused: something answered, so the host is up.
@@ -171,15 +184,17 @@ pub async fn arp_table() -> HashMap<String, String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        // A fixed program and argument, no input from anywhere.
-        tokio::process::Command::new("arp")
-            .arg("-a")
+        // A fixed program and argument, no input from anywhere. Unix looks
+        // up a name for every address without `n`, which can take minutes.
+        let output = crate::program("arp")
+            .arg(if cfg!(windows) { "-a" } else { "-an" })
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
-            .output()
-            .await
-            .map(|o| parse_arp(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default()
+            .output();
+        match tokio::time::timeout(Duration::from_secs(5), output).await {
+            Ok(Ok(o)) => parse_arp(&String::from_utf8_lossy(&o.stdout)),
+            _ => HashMap::new(),
+        }
     }
 }
 
@@ -263,7 +278,13 @@ mod tests {
     #[tokio::test]
     async fn a_listening_host_is_found_with_its_open_port() {
         // Loopback answers on every port (refused or accepted).
-        let found = probe_host(Ipv4Addr::LOCALHOST, Duration::from_secs(2)).await;
+        let found = probe_host(
+            Ipv4Addr::LOCALHOST,
+            Duration::from_secs(2),
+            // Fewer sockets than ports: they wait for each other.
+            &Arc::new(Semaphore::new(2)),
+        )
+        .await;
         assert!(found.is_some());
     }
 }

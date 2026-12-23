@@ -42,6 +42,23 @@ fn s3_stat(s: protocol_s3::Stat) -> RemoteStat {
     }
 }
 
+fn ftp_entries(entries: Vec<protocol_ftp::Entry>) -> Vec<RemoteEntry> {
+    entries
+        .into_iter()
+        .map(|e| RemoteEntry {
+            name: e.name,
+            kind: match e.kind {
+                EntryKind::Dir => RemoteKind::Dir,
+                EntryKind::File => RemoteKind::File,
+                EntryKind::Symlink => RemoteKind::Symlink,
+            },
+            size: Some(e.size),
+            modified: e.modified,
+            permissions: None,
+        })
+        .collect()
+}
+
 /// FTP errors in the shared error type (ADR-031).
 pub(crate) fn ftp_error(e: FtpError) -> SshError {
     match e {
@@ -97,23 +114,7 @@ impl RemoteFiles {
     pub async fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, SshError> {
         match self {
             Self::Sftp(c) => c.list(dir).await,
-            Self::Ftp(c) => Ok(c
-                .list(dir)
-                .await
-                .map_err(ftp_error)?
-                .into_iter()
-                .map(|e| RemoteEntry {
-                    name: e.name,
-                    kind: match e.kind {
-                        EntryKind::Dir => RemoteKind::Dir,
-                        EntryKind::File => RemoteKind::File,
-                        EntryKind::Symlink => RemoteKind::Symlink,
-                    },
-                    size: Some(e.size),
-                    modified: e.modified,
-                    permissions: None,
-                })
-                .collect()),
+            Self::Ftp(c) => c.list(dir).await.map(ftp_entries).map_err(ftp_error),
             Self::S3(c) => Ok(c
                 .list(dir)
                 .await
@@ -131,6 +132,19 @@ impl RemoteFiles {
                     permissions: None,
                 })
                 .collect()),
+        }
+    }
+
+    /// Like [`Self::list`], for copying the folder: fails when the server
+    /// lists something that cannot be read, instead of leaving it out.
+    pub async fn list_complete(&self, dir: &str) -> Result<Vec<RemoteEntry>, SshError> {
+        match self {
+            Self::Ftp(c) => c
+                .list_complete(dir)
+                .await
+                .map(ftp_entries)
+                .map_err(ftp_error),
+            _ => self.list(dir).await,
         }
     }
 

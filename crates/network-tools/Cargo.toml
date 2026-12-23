@@ -16,6 +16,10 @@ thiserror.workspace = true
 tokio = { version = "1.54", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { version = "0.7.20", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+# The limit on open files (MIT).
+nix = { version = "0.28", default-features = false, features = ["resource"] }
+
 [dev-dependencies]
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 

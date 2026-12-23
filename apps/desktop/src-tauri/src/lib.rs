@@ -30,6 +30,7 @@ use crate::crash::CrashState;
 use crate::state::AppState;
 
 pub fn run() {
+    network_tools::raise_open_file_limit();
     let app = tauri::Builder::default()
         .setup(|app| {
             let crash_dir = match portable::data_root() {

@@ -183,7 +183,9 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   shared credential cannot be set on them.
 - Termalith reads the file again at every start (and on **Refresh now**).
   Changed sessions are updated, removed ones disappear; a file that cannot
-  be read keeps the last list and Settings shows why.
+  be read keeps the last list and Settings shows why. A single session that
+  cannot be used stays as it was, and Settings names it, as it does a name
+  used twice (only the first counts) and a jump host missing from the file.
 - Export files never contain passwords. A password you save for a shared
   session stays on your computer and is kept when the file is read again. If
   the file changes the session's address, port, protocol, kind of login or

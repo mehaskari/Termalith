@@ -370,17 +370,23 @@ pub(crate) fn backup_before_migration(
     Ok(Some(backup))
 }
 
-pub(crate) fn migrate(conn: &mut Connection) -> Result<(), AppError> {
-    // Table rebuilds must not trigger ON DELETE actions (SQLite's documented
-    // procedure); integrity is checked before foreign keys are turned on.
-    conn.pragma_update(None, "foreign_keys", false)?;
+/// The database's schema version; an error when a newer Termalith wrote it.
+pub(crate) fn refuse_newer(conn: &Connection) -> Result<i64, AppError> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let target = MIGRATIONS.len() as i64;
     if version > target {
         return Err(AppError::Db(format!(
-            "database schema v{version} is newer than this build (v{target})"
+            "your data was last used by a newer version of Termalith (layout v{version}, this version knows up to v{target}). Nothing was changed; install the newer version again to use it"
         )));
     }
+    Ok(version)
+}
+
+pub(crate) fn migrate(conn: &mut Connection) -> Result<(), AppError> {
+    // Table rebuilds must not trigger ON DELETE actions (SQLite's documented
+    // procedure); integrity is checked before foreign keys are turned on.
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let version = refuse_newer(conn)?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;

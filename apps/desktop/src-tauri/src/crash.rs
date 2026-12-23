@@ -6,6 +6,8 @@ use std::sync::Arc;
 use app_core::{CrashKind, CrashReport, CrashReports};
 use tauri::State;
 
+use crate::error::{IpcError, off_main_thread};
+
 pub struct CrashState(pub Arc<CrashReports>);
 
 /// Records every later panic, then runs the previous hook (which prints it).
@@ -20,8 +22,9 @@ pub fn install_hook(reports: Arc<CrashReports>) {
 
 /// Reports from earlier runs that the user has not dismissed.
 #[tauri::command]
-pub fn crash_reports(state: State<'_, CrashState>) -> Vec<CrashReport> {
-    state.0.pending()
+pub async fn crash_reports(state: State<'_, CrashState>) -> Result<Vec<CrashReport>, IpcError> {
+    let reports = Arc::clone(&state.0);
+    off_main_thread(move || Ok(reports.pending())).await
 }
 
 #[tauri::command]

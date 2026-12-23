@@ -26,6 +26,17 @@
 - **Fixed:** with broadcast on, automatic replies, mouse clicks and scrolling
   in one terminal are no longer typed into the others, and macros no longer
   record them.
+- **Settings from another version:** one unreadable setting no longer resets
+  all of them, and if the saved proxy cannot be read, Termalith says so
+  instead of connecting without it.
+- **Data and session files from a newer version** are left untouched or
+  refused with a clear reason. A key path from another system no longer
+  refuses the whole file. [What stays compatible](compatibility.md) lists
+  what you can rely on from 1.0 on.
+- **Improved:** a session in a shared file that cannot be used keeps its last
+  state and saved password, and Settings says what is wrong.
+- **Improved:** the window no longer freezes while Termalith looks for serial
+  ports and remote desktop clients.
 - **Improved:** a reconnected tab keeps its name and opens its side panel and
   split panes again.
 - **Improved:** after importing `~/.ssh/config`, Termalith lists the settings

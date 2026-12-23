@@ -106,8 +106,9 @@ portable copy.
 
 **After an update:** before a new version changes the database's layout,
 Termalith copies the old database next to it as `termalith.db.v<N>.bak` (N
-is the old layout number) and keeps the newest three. If an update ever
-loses sessions:
+is the old layout number) and keeps the newest three. An older version does
+not open a changed database ([What stays compatible](../compatibility.md)).
+If an update ever loses sessions:
 
 1. Quit Termalith and copy the data folder somewhere safe.
 2. In the data folder, delete `termalith.db`, and `termalith.db-wal` and

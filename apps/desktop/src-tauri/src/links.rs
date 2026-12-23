@@ -2,7 +2,7 @@
 //! only plain http(s) URLs are accepted and they are handed to the OS's
 //! default-browser opener as a single argument (no shell).
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 
 const MAX_URL: usize = 2048;
 
@@ -48,15 +48,18 @@ pub fn open_with_system(target: &std::ffi::OsStr) -> std::io::Result<()> {
 
 /// Opens `url` in the default browser.
 #[tauri::command]
-pub fn open_web_link(url: String) -> Result<(), IpcError> {
+pub async fn open_web_link(url: String) -> Result<(), IpcError> {
     if !valid_web_url(&url) {
         return Err(IpcError::coded(
             "invalid",
             "only http and https links can be opened",
         ));
     }
-    open_with_system(url.as_ref())
-        .map_err(|e| IpcError::coded("open_failed", format!("could not open the link: {e}")))
+    off_main_thread(move || {
+        open_with_system(url.as_ref())
+            .map_err(|e| IpcError::coded("open_failed", format!("could not open the link: {e}")))
+    })
+    .await
 }
 
 /// macOS: opens System Settings at Privacy & Security → Local Network.

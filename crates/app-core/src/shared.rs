@@ -198,6 +198,9 @@ impl SessionStore {
     /// they would go to the same place: whoever can change the file must not
     /// be able to send a saved password to another server or in plain text.
     /// The secrets no session uses any more are returned for deletion.
+    ///
+    /// An entry that cannot be used does not hold up the others: its session
+    /// stays as it was, and the source's `last_error` says why.
     pub fn apply_shared(&self, id: &str, json: &str) -> Result<Applied, AppError> {
         let mut entries = parse_export(json)?;
         let mut conn = self.conn();
@@ -222,19 +225,29 @@ impl SessionStore {
             .map(|(sid, _)| Ok((sid.clone(), route(&tx, sid)?)))
             .collect::<Result<Vec<_>, AppError>>()?;
         let mut kept: Vec<(String, String)> = Vec::new();
+        // In the file but not usable: their last good state stays.
+        let mut stale: Vec<(String, String)> = Vec::new();
+        let mut jumps: Vec<(String, String, String)> = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
         let t = now();
-        for (input, _) in &mut entries {
+        for (input, jump) in &mut entries {
             input.folder = Some(match input.folder.as_deref().map(normalize_folder) {
                 Some(Ok(f)) if !f.is_empty() => format!("{label}/{f}"),
                 _ => label.clone(),
             });
             input.jump_via = None;
             input.icon = input.icon.take().filter(|i: &Icon| i.validate().is_ok());
-            if input.validate().is_err()
-                || kept
-                    .iter()
-                    .any(|(_, n)| n.eq_ignore_ascii_case(&input.name))
-            {
+            if named(&kept, &input.name).is_some() {
+                problems.push(format!(
+                    "{}: more than one session has this name, only the first is used",
+                    input.name
+                ));
+                continue;
+            }
+            let known = named(&existing, &input.name);
+            if let Err(e) = input.validate() {
+                problems.push(format!("{}: {e}", input.name));
+                stale.extend(known.cloned());
                 continue;
             }
             sensitive.count(input);
@@ -242,10 +255,7 @@ impl SessionStore {
                 turn_off(input);
             }
             let (kind, key) = auth_columns(&input.auth);
-            let sid = match existing
-                .iter()
-                .find(|(_, n)| n.eq_ignore_ascii_case(&input.name))
-            {
+            let sid = match known {
                 Some((sid, _)) => {
                     tx.execute(
                         "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
@@ -287,26 +297,27 @@ impl SessionStore {
                     sid
                 }
             };
+            if let Some(jump) = jump {
+                jumps.push((sid.clone(), input.name.clone(), jump.clone()));
+            }
             kept.push((sid, input.name.clone()));
         }
         // Jump hosts by name, within the same file.
-        for (input, jump) in &entries {
-            let Some(jump) = jump else { continue };
-            let me = kept
-                .iter()
-                .find(|(_, n)| n.eq_ignore_ascii_case(&input.name));
-            let via = kept.iter().find(|(_, n)| n.eq_ignore_ascii_case(jump));
-            if let (Some((me, _)), Some((via, _))) = (me, via)
-                && me != via
-            {
-                tx.execute(
-                    "UPDATE sessions SET jump_session_id = ?2 WHERE id = ?1",
-                    params![me, via],
-                )?;
+        for (me, name, jump) in &jumps {
+            match named(&kept, jump).or_else(|| named(&stale, jump)) {
+                Some((via, _)) if via != me => {
+                    tx.execute(
+                        "UPDATE sessions SET jump_session_id = ?2 WHERE id = ?1",
+                        params![me, via],
+                    )?;
+                }
+                _ => problems.push(format!(
+                    "{name}: its jump host \"{jump}\" is not in the file, so it connects directly"
+                )),
             }
         }
         for (sid, _) in &existing {
-            if !kept.iter().any(|(k, _)| k == sid) {
+            if !kept.iter().chain(&stale).any(|(k, _)| k == sid) {
                 tx.execute("DELETE FROM sessions WHERE id = ?1", [sid])?;
             }
         }
@@ -320,8 +331,13 @@ impl SessionStore {
             }
         }
         tx.execute(
-            "UPDATE shared_sources SET synced_at = ?2, last_error = NULL, sensitive = ?3 WHERE id = ?1",
-            params![id, t, serde_json::to_string(&sensitive).ok()],
+"UPDATE shared_sources SET synced_at = ?2, last_error = ?3, sensitive = ?4 WHERE id = ?1",
+            params![
+                id,
+                t,
+                summary(&problems),
+                serde_json::to_string(&sensitive).ok()
+            ],
         )?;
         let after = secrets_of(&tx, id)?;
         tx.commit()?;
@@ -354,6 +370,22 @@ impl SessionStore {
                 (s.label, result)
             })
             .collect()
+    }
+}
+
+/// The `(id, name)` entry with this name (names ignore case).
+fn named<'a>(list: &'a [(String, String)], name: &str) -> Option<&'a (String, String)> {
+    list.iter().find(|(_, n)| n.eq_ignore_ascii_case(name))
+}
+
+/// The first few problems as one line; `None` without any.
+fn summary(problems: &[String]) -> Option<String> {
+    const SHOWN: usize = 3;
+    let first = problems.get(..SHOWN).unwrap_or(problems).join("; ");
+    match problems.len() {
+        0 => None,
+        n if n > SHOWN => Some(format!("{first}; and {} more", n - SHOWN)),
+        _ => Some(first),
     }
 }
 

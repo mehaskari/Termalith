@@ -461,7 +461,7 @@ impl Connector {
         let auth = match &input.auth {
             AuthMethod::Password => Auth::Password(secret.ok_or(AppError::PasswordRequired)?),
             AuthMethod::KeyFile { path } => Auth::KeyFile {
-                path: path.clone(),
+                path: crate::sessions::usable_key(path)?.to_owned(),
                 passphrase: secret,
             },
             AuthMethod::Agent => Auth::Agent {
@@ -661,7 +661,7 @@ impl Connector {
     /// The configured proxy with its login (password from the OS store),
     /// or `None` for direct connections.
     pub async fn proxy(&self) -> Result<Option<protocol_ssh::Proxy>, AppError> {
-        let Some(p) = self.sessions.settings()?.proxy else {
+        let Some(p) = self.sessions.proxy_setting()? else {
             return Ok(None);
         };
         let password = match self.sessions.proxy_credential()? {

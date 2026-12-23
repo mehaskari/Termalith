@@ -2861,17 +2861,19 @@ button.recording {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* As wide as their labels need, and wrapping: equal columns cut off the longest. */
 .home-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .home-actions button {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
   white-space: nowrap;
   border-radius: 10px;
   background: var(--panel);

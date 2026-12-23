@@ -42,6 +42,9 @@ rail on the left (**Local**, **Serial**) or the Home screen.
   before it opens more than 10 sessions at once. Sessions from a
   [shared file](#shared-session-files-team) are read-only, so edit and
   delete leave them out.
+
+    ![Editing three sessions at once](../assets/screenshots/bulk-edit.png){ width="440" }
+
 - **User name optional for SSH:** leave *Username* empty and Termalith
   asks *Log in to … as:* each time you connect. Tick **Save as this
   session's user name** to keep the name you type.
@@ -67,6 +70,8 @@ rail on the left (**Local**, **Serial**) or the Home screen.
 When many devices share one login (switches, routers, a team account), save
 it once as a **credential** and let the sessions use it: when the password
 changes, you change it in one place.
+
+![The Credentials dialog](../assets/screenshots/credentials.png){ width="440" }
 
 - In a session's editor, **Credential** lists your credentials; **Manage…**
   opens the list, where **New credential…** asks for a name, a user name

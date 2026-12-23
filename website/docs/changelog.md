@@ -43,6 +43,18 @@
 - **Large session lists and folders respond much faster.** With thousands of
   sessions, switching tabs and dragging no longer wait for the whole list; a
   folder with thousands of files stays quick while you type and transfer.
+- **Faster transfers to distant servers.** Folders with many small files
+  arrive several times faster over SFTP, and uploads from a file browser
+  session are faster too.
+- **Fixed: SFTP transfers failed with a timeout on slow lines** (below about
+  400 KiB/s).
+- **A server that does not answer is reported sooner:** after about 20
+  seconds, also behind a proxy or jump host; one that accepts the connection
+  but stays silent, after a minute.
+- **Imports are faster and all or nothing.** An entry that cannot be saved is
+  named and nothing is imported; a jump host that cannot be linked is reported
+  and no longer stops the import. Large imports, exports and saving terminal
+  output no longer freeze the window.
 - **Terminals:** with many open, the first ones no longer go blank for
   seconds. Copied, saved and moved output keeps wrapped lines whole. Keyword
   colors go on in long and continuous output; the newest 1,000 colored words
@@ -57,6 +69,7 @@
 - **Tabs:** an automatic reconnect keeps the tab's place and no longer takes
   the focus from the terminal you type in. Duplicating or splitting a Mosh tab
   opens the session again.
+- **Fixed:** *Import sessions* on the Home screen did not fit its button.
 - **Dialogs:** the buttons stay visible in small windows, everything can be
   reached with the keyboard, and contrast is better. <kbd>Esc</kbd> in
   Credentials no longer closes the session editor behind it, and

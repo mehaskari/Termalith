@@ -14,6 +14,10 @@
   --accent: #5aa2ff;
   --accent-ink: #08172b;
   --accent-soft: rgb(90 162 255 / 0.14);
+  /* Accent and danger as small text, and text on a danger background. */
+  --accent-text: #5aa2ff;
+  --danger-text: #f58a83;
+  --danger-ink: #08172b;
   --danger: #f2645a;
   --warning: #f2b544;
   --radius: 7px;
@@ -67,7 +71,9 @@ button:hover {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -103,7 +109,7 @@ button.icon.danger:hover {
 button.link {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 0;
   text-decoration: underline;
 }
@@ -121,6 +127,11 @@ select {
 input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+input:disabled,
+select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 
 .app {
   display: grid;
@@ -133,6 +144,10 @@ input[aria-invalid="true"] {
 .ic {
   flex: none;
   display: block;
+}
+/* Icons keep their size when a button's text is long. */
+button > svg {
+  flex: none;
 }
 :where(button:has(> .ic)) {
   display: inline-flex;
@@ -316,7 +331,10 @@ button.ghost[aria-expanded="true"] {
 .session-extra {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   margin-left: 6px;
-  opacity: 0.8;
+}
+.session-item:hover .session-target,
+.session-item.selected .session-target {
+  color: color-mix(in srgb, var(--muted) 75%, var(--text));
 }
 .row-actions {
   display: none;
@@ -836,9 +854,16 @@ button.icon.starred .ic {
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 18px 20px 16px;
+  padding: 0;
   width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
   box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+}
+/* Title and buttons stay in view; long content scrolls between them. */
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 .dialog::backdrop {
   background: rgb(5 7 10 / 0.6);
@@ -846,19 +871,49 @@ button.icon.starred .ic {
 .dialog-warning {
   border-top: 3px solid var(--warning);
 }
-.dialog h2 {
-  margin: 0 0 12px;
+.dialog > h2 {
+  margin: 0;
+  padding: 18px 20px 10px;
   font-size: 15px;
+  overflow-wrap: anywhere;
 }
-.dialog-body p {
+.dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 20px 4px;
+  overflow-wrap: break-word;
+}
+/* :where() so a component's own margins (.setting-hint, .hint…) win. */
+:where(.dialog-body) p {
   margin: 0 0 10px;
   line-height: 1.5;
 }
+.dialog-body > .form-error {
+  margin-top: 10px;
+}
 .dialog-actions {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 16px;
+  padding: 14px 20px 16px;
+}
+/* An error beside the buttons, visible wherever the form is scrolled to. */
+.dialog-actions > .dialog-error {
+  flex: 1 1 200px;
+  align-self: center;
+  font-size: 12px;
+}
+/* Dialogs whose content can be longer than the window. */
+.dialog-long > .dialog-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.dialog-long > .dialog-body {
+  padding-bottom: 14px;
 }
 .form-grid {
   display: grid;
@@ -866,6 +921,7 @@ button.icon.starred .ic {
   gap: 10px 12px;
 }
 .form-grid label,
+.stack > label,
 .stack {
   display: flex;
   flex-direction: column;
@@ -877,6 +933,14 @@ button.icon.starred .ic {
   gap: 10px;
   color: var(--text);
   font-size: 13px;
+}
+/* The grid and the stack space their children; paragraphs add nothing. */
+.stack > p,
+.form-grid > p {
+  margin: 0;
+}
+.stack > .link {
+  align-self: flex-start;
 }
 .span-2 {
   grid-column: span 2;
@@ -890,13 +954,16 @@ button.icon.starred .ic {
   margin: 0;
 }
 label.checkbox {
+  display: flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
   color: var(--text);
 }
 label.checkbox input {
+  flex: none;
   width: auto;
+  margin: 0;
 }
 .fingerprint {
   display: grid;
@@ -1056,6 +1123,9 @@ code {
   --muted: #5e6b7d;
   --accent: #1f6fe5;
   --accent-ink: #ffffff;
+  --accent-text: #1a5fc6;
+  --danger-text: #b12c24;
+  --danger-ink: #ffffff;
   --danger: #c4332a;
   --warning: #8a5a00;
   --term-bg: #fbfcfe;
@@ -1105,6 +1175,10 @@ button.icon.starred {
 .row {
   display: flex;
   gap: 6px;
+}
+.row > button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .snippet-folder {
@@ -1196,6 +1270,20 @@ button.icon.starred {
   margin: 0;
   font-family: Menlo, "SF Mono", Consolas, monospace;
 }
+.tool-options {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.tool-seconds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tool-form > .hint,
+.tool-form > .form-error {
+  margin: 0;
+}
 .subnet {
   max-width: 480px;
 }
@@ -1238,6 +1326,18 @@ button.icon.starred {
   padding: 8px 12px 12px;
   margin-top: 12px;
 }
+.forgot-password {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.forgot-password p {
+  margin: 0;
+  color: var(--warning);
+}
+.forgot-password .form-error {
+  color: var(--danger);
+}
 .macro-keys {
   margin: 0;
   max-height: 140px;
@@ -1262,7 +1362,7 @@ button.icon.starred {
 .broadcast-banner {
   padding: 4px 10px;
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
   font-weight: 600;
   font-size: 12px;
   letter-spacing: 0.02em;
@@ -1294,7 +1394,8 @@ button.icon.starred {
   display: none;
 }
 .broadcast-banner.receiving {
-  background: color-mix(in srgb, var(--danger) 70%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 70%, #000);
+  color: #fff;
   font-weight: 500;
 }
 .tab.broadcasting {
@@ -1494,7 +1595,7 @@ button.recording {
   right: 0;
 }
 .menu button.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .files-panel {
@@ -1729,7 +1830,6 @@ button.recording {
   text-align: right;
   padding: 0 8px;
   user-select: none;
-  opacity: 0.7;
 }
 .diff-text {
   white-space: pre;
@@ -1830,6 +1930,11 @@ button.recording {
 .crash-notice textarea {
   font-family: Menlo, "SF Mono", Consolas, monospace;
   font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
   width: 100%;
   resize: vertical;
 }
@@ -2217,7 +2322,8 @@ button.recording {
   grid-column: span 2;
   font-size: 12px;
 }
-.icon-choice[aria-checked="true"] {
+.icon-choice[aria-checked="true"],
+.icon-choice[aria-pressed="true"] {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -2256,7 +2362,7 @@ button.recording {
 .files-root.on {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
 }
 /* Shared (team) sessions */
 .session-shared {
@@ -2274,6 +2380,18 @@ button.recording {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.shared-sources p,
+.shared-add p {
+  margin: 0;
+}
+.shared-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shared-note {
+  white-space: pre-line;
 }
 .shared-list {
   margin: 0;
@@ -2428,7 +2546,7 @@ button.recording {
   border-color: transparent;
 }
 .rail-button.active {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 .rail-label {
@@ -2794,6 +2912,17 @@ button.recording {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.host-port {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 10px 12px;
+}
+/* A labelled control that is more than one element (select and button). */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .form-section {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -2861,7 +2990,7 @@ button.recording {
   padding: 14px 20px;
   border-bottom: 1px solid var(--line);
 }
-.settings-dialog .dialog-actions {
+.settings-dialog > .dialog-actions {
   margin: 0;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
@@ -2895,6 +3024,10 @@ button.recording {
 .settings-error {
   font-size: 12px;
   max-width: 340px;
+}
+.settings-dialog > .dialog-body {
+  padding: 0;
+  overflow: hidden;
 }
 .settings-layout {
   display: grid;
@@ -3392,6 +3525,7 @@ kbd {
     --text: #ffffff;
     --hover: #34445a;
     --accent: #7db6ff;
+    --accent-text: #a5ccff;
     --accent-soft: rgb(125 182 255 / 0.24);
   }
   :root[data-theme="light"] {
@@ -3401,6 +3535,7 @@ kbd {
     --text: #000000;
     --hover: #dfe6ef;
     --accent: #0b4fbf;
+    --accent-text: #0b4fbf;
     --accent-soft: rgb(11 79 191 / 0.14);
   }
   button:focus-visible,
@@ -3494,17 +3629,22 @@ kbd {
   padding: 0;
   display: grid;
   gap: 6px;
-  min-width: 420px;
 }
 .credential-list li {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-rows: auto auto;
   column-gap: 8px;
   align-items: center;
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+.credential-name,
+.credential-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .credential-name {
   font-weight: 600;
@@ -3526,10 +3666,15 @@ kbd {
 }
 .credential-pick select {
   flex: 1;
+  min-width: 0;
+}
+.credential-pick button {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Several selected sessions */
-.session-item.selected > .session {
+.session-item.selected {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -3537,7 +3682,6 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 10px 6px;
   padding: 4px 6px 4px 10px;
   border-radius: var(--radius);
   background: var(--accent-soft);
@@ -3547,10 +3691,15 @@ kbd {
   flex: 1;
   font-weight: 600;
 }
-.bulk-edit input,
-.bulk-edit select {
-  margin: -4px 0 4px 24px;
-  width: calc(100% - 24px);
+/* A ticked field's input lines up with its label, not with the checkbox. */
+.bulk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bulk-field > :not(.checkbox) {
+  margin: 0 0 0 21px;
+  width: calc(100% - 21px);
 }
 
 /* Terminal right-click menu */

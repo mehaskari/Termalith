@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use russh_sftp::client::SftpSession;
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::fs::File;
 use russh_sftp::protocol::OpenFlags;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -101,6 +103,51 @@ impl SftpClient {
         Self { inner }
     }
 
+    /// Opens a new file for writing; fails if it exists.
+    async fn open_new(&self, remote: &str, mode: Option<u32>) -> Result<File, SftpError> {
+        let attrs = russh_sftp::protocol::FileAttributes {
+            permissions: mode,
+            ..Default::default()
+        };
+        self.inner
+            .open_with_flags_and_attributes(
+                remote,
+                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                attrs,
+            )
+            .await
+    }
+
+    /// Creates a temporary file next to `remote` that is never more open
+    /// than `mode`, not even while it is written: the new content of a 600
+    /// file must not be readable by others on the server for a moment.
+    async fn create_temp(
+        &self,
+        remote: &str,
+        mode: Option<u32>,
+    ) -> Result<(String, File), SshError> {
+        let tmp = format!("{remote}.{}", temp_suffix());
+        // The owner must be able to write until the final mode is set.
+        let mode = mode.map(|m| m & 0o777 | 0o600);
+        let (tmp, file) = match self.open_new(&tmp, mode).await {
+            Ok(f) => (tmp, f),
+            // Some servers refuse permissions here, possibly after making
+            // the file: try without, under another name.
+            Err(SftpError::Status(_)) if mode.is_some() => {
+                let _ = self.inner.remove_file(&tmp).await;
+                let tmp = format!("{remote}.{}", temp_suffix());
+                let file = self.open_new(&tmp, None).await?;
+                (tmp, file)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // Others ignore them. Best effort, while the file is still empty.
+        if let Some(m) = mode.filter(|m| m & 0o044 != 0o044) {
+            let _ = self.set_mode(&tmp, m).await;
+        }
+        Ok((tmp, file))
+    }
+
     pub async fn exists(&self, remote: &str) -> Result<bool, SshError> {
         Ok(self.inner.try_exists(remote).await?)
     }
@@ -168,15 +215,22 @@ impl SftpClient {
         if !opts.overwrite && self.inner.try_exists(remote).await? {
             return Err(SshError::DestinationExists(remote.to_owned()));
         }
+        // Permissions: a replaced file keeps its own (a 600 config stays
+        // 600); a new one gets the local file's rwx bits (scripts stay
+        // runnable) where the local system has them. Best effort.
+        let replaced = opts.overwrite && self.inner.try_exists(remote).await?;
+        let existing = if replaced {
+            self.inner
+                .metadata(remote)
+                .await
+                .ok()
+                .and_then(|m| m.permissions)
+        } else {
+            None
+        };
+        let mode = existing.or_else(|| local_mode(local));
         let mut src = tokio::fs::File::open(local).await?;
-        let tmp = format!("{remote}.{}", temp_suffix());
-        let mut dst = self
-            .inner
-            .open_with_flags(
-                &tmp,
-                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-            )
-            .await?;
+        let (tmp, mut dst) = self.create_temp(remote, mode).await?;
 
         let copied = copy(&mut src, &mut dst, opts.chunk_size, cancel, &mut progress).await;
         let finished = match copied {
@@ -191,20 +245,8 @@ impl SftpClient {
                 return Err(e);
             }
         };
-        // Permissions: a replaced file keeps its own (a 600 config stays
-        // 600); a new one gets the local file's rwx bits (scripts stay
-        // runnable) where the local system has them. Best effort.
-        let replaced = opts.overwrite && self.inner.try_exists(remote).await?;
-        let existing = if replaced {
-            self.inner
-                .metadata(remote)
-                .await
-                .ok()
-                .and_then(|m| m.permissions)
-        } else {
-            None
-        };
-        if let Some(mode) = existing.or_else(|| local_mode(local)) {
+        // Again now that it is written: the umask may have removed bits.
+        if let Some(mode) = mode {
             let _ = self.set_mode(&tmp, mode & 0o7777).await;
         }
         // SFTP v3 rename fails if the target exists. Replacing is
@@ -313,13 +355,11 @@ impl SftpClient {
     /// Creates a new file with `data` and permission bits `mode`; fails if
     /// it exists.
     pub async fn create_file(&self, remote: &str, data: &[u8], mode: u32) -> Result<(), SshError> {
-        let mut f = self
-            .inner
-            .open_with_flags(
-                remote,
-                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-            )
-            .await?;
+        let mut f = match self.open_new(remote, Some(mode)).await {
+            // The server may refuse permissions here.
+            Err(SftpError::Status(_)) => self.open_new(remote, None).await?,
+            r => r?,
+        };
         f.write_all(data).await?;
         f.shutdown().await?;
         drop(f);
@@ -407,15 +447,7 @@ impl SftpClient {
         if current.size != expected.size || current.modified != expected.modified {
             return Err(SshError::Modified(remote.to_owned()));
         }
-        let suffix = temp_suffix();
-        let tmp = format!("{remote}.{suffix}");
-        let mut dst = self
-            .inner
-            .open_with_flags(
-                &tmp,
-                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-            )
-            .await?;
+        let (tmp, mut dst) = self.create_temp(remote, current.permissions).await?;
         let written = async {
             dst.write_all(data).await?;
             dst.shutdown().await
@@ -433,7 +465,7 @@ impl SftpClient {
             };
             let _ = self.inner.set_metadata(&tmp, attrs).await;
         }
-        let backup = format!("{remote}.{suffix}-old");
+        let backup = format!("{tmp}-old");
         if let Err(e) = self.inner.rename(remote, &backup).await {
             let _ = self.inner.remove_file(&tmp).await;
             return Err(e.into());
@@ -492,5 +524,176 @@ where
         }
         total += n as u64;
         progress(total);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use russh_sftp::protocol::{Attrs, FileAttributes, Handle, Status, StatusCode};
+
+    use super::*;
+
+    /// What a server does with permissions in an open request.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum OnOpen {
+        Applies,
+        Ignores,
+        /// Makes the file, then fails to apply them.
+        Refuses,
+    }
+
+    #[derive(Default)]
+    struct Disk {
+        files: HashMap<String, (Vec<u8>, u32)>,
+        /// Permissions of the written file at each write.
+        while_writing: Vec<u32>,
+    }
+
+    struct Server {
+        on_open: OnOpen,
+        disk: Arc<Mutex<Disk>>,
+    }
+
+    fn ok(id: u32) -> Status {
+        Status {
+            id,
+            status_code: StatusCode::Ok,
+            error_message: String::new(),
+            language_tag: String::new(),
+        }
+    }
+
+    impl russh_sftp::server::Handler for Server {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> StatusCode {
+            StatusCode::OpUnsupported
+        }
+
+        async fn open(
+            &mut self,
+            id: u32,
+            name: String,
+            _flags: OpenFlags,
+            attrs: FileAttributes,
+        ) -> Result<Handle, StatusCode> {
+            let mut disk = self.disk.lock().unwrap();
+            if disk.files.contains_key(&name) {
+                return Err(StatusCode::Failure);
+            }
+            let mode = match (self.on_open, attrs.permissions) {
+                (OnOpen::Applies, Some(m)) => m,
+                _ => 0o644,
+            };
+            disk.files.insert(name.clone(), (Vec::new(), mode));
+            if self.on_open == OnOpen::Refuses && attrs.permissions.is_some() {
+                return Err(StatusCode::Failure);
+            }
+            Ok(Handle { id, handle: name })
+        }
+
+        async fn write(
+            &mut self,
+            id: u32,
+            handle: String,
+            _offset: u64,
+            data: Vec<u8>,
+        ) -> Result<Status, StatusCode> {
+            let mut disk = self.disk.lock().unwrap();
+            let file = disk.files.get_mut(&handle).ok_or(StatusCode::Failure)?;
+            file.0.extend(data);
+            let mode = file.1;
+            disk.while_writing.push(mode);
+            Ok(ok(id))
+        }
+
+        async fn close(&mut self, id: u32, _handle: String) -> Result<Status, StatusCode> {
+            Ok(ok(id))
+        }
+
+        async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+            let disk = self.disk.lock().unwrap();
+            let (data, mode) = disk.files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            Ok(Attrs {
+                id,
+                attrs: FileAttributes {
+                    size: Some(data.len() as u64),
+                    permissions: Some(0o100_000 | mode),
+                    ..Default::default()
+                },
+            })
+        }
+
+        async fn setstat(
+            &mut self,
+            id: u32,
+            path: String,
+            attrs: FileAttributes,
+        ) -> Result<Status, StatusCode> {
+            let mut disk = self.disk.lock().unwrap();
+            let file = disk.files.get_mut(&path).ok_or(StatusCode::NoSuchFile)?;
+            if let Some(m) = attrs.permissions {
+                file.1 = m;
+            }
+            Ok(ok(id))
+        }
+
+        async fn remove(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
+            let mut disk = self.disk.lock().unwrap();
+            disk.files.remove(&path).ok_or(StatusCode::NoSuchFile)?;
+            Ok(ok(id))
+        }
+
+        async fn rename(&mut self, id: u32, a: String, b: String) -> Result<Status, StatusCode> {
+            let mut disk = self.disk.lock().unwrap();
+            let file = disk.files.remove(&a).ok_or(StatusCode::NoSuchFile)?;
+            disk.files.insert(b, file);
+            Ok(ok(id))
+        }
+    }
+
+    #[tokio::test]
+    async fn private_files_stay_private_whatever_the_server_does_with_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("new");
+        std::fs::write(&local, b"new content").unwrap();
+        for on_open in [OnOpen::Applies, OnOpen::Ignores, OnOpen::Refuses] {
+            let disk = Arc::new(Mutex::new(Disk::default()));
+            disk.lock()
+                .unwrap()
+                .files
+                .insert("/s.env".into(), (b"old".to_vec(), 0o600));
+            let (ours, theirs) = tokio::io::duplex(1 << 20);
+            let server = Server {
+                on_open,
+                disk: Arc::clone(&disk),
+            };
+            russh_sftp::server::run(theirs, server).await;
+            let sftp = SftpClient::new(SftpSession::new(ours).await.unwrap());
+
+            let overwrite = TransferOptions {
+                overwrite: true,
+                ..Default::default()
+            };
+            sftp.upload(
+                &local,
+                "/s.env",
+                overwrite,
+                &CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            let stat = sftp.stat("/s.env").await.unwrap();
+            sftp.replace_file("/s.env", b"edited", &stat).await.unwrap();
+
+            let disk = disk.lock().unwrap();
+            assert_eq!(disk.while_writing, [0o600, 0o600], "{on_open:?}");
+            assert_eq!(disk.files.len(), 1, "{on_open:?}: no leftovers");
+            assert_eq!(disk.files["/s.env"], (b"edited".to_vec(), 0o600));
+        }
     }
 }

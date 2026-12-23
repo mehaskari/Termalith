@@ -40,7 +40,7 @@ export function autoLoginProblem(
 /** What X11 forwarding needs on this computer. */
 export function x11Hint(system: "windows" | "mac" | "other"): string {
   const server = {
-    windows: "Windows needs nothing installed: Termalith starts an X server when none is running.",
+    windows: "Termalith starts an installed VcXsrv or Xming, or its built-in X server (needs Windows 11 and Vulkan 1.3), when none is running.",
     mac: "Needs an X server on this Mac: install XQuartz.",
     other: "Uses this computer's X server.",
   }[system];

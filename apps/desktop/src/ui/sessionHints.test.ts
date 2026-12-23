@@ -31,8 +31,8 @@ describe("autoLoginProblem", () => {
 });
 
 describe("x11Hint", () => {
-  it("asks for an X server only where one must be installed", () => {
-    expect(x11Hint("windows")).toContain("nothing installed");
+  it("names the X server of each system and what it needs", () => {
+    expect(x11Hint("windows")).toContain("built-in X server (needs Windows 11");
     expect(x11Hint("mac")).toContain("XQuartz");
     expect(x11Hint("other")).not.toContain("install");
   });

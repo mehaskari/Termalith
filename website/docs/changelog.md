@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 (2026-12-23)
 
 - **Security: the master password now covers shared credentials.** In 0.8.0
   and 0.8.1 setting a master password left the passwords of shared

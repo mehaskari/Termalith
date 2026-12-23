@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+import { currentSystem, desktopHint, x11Hint } from "./sessionHints";
+
+const client = { name: "Windows App", asksPasswordFirst: false };
+
+describe("desktopHint", () => {
+  it("follows the setting that shows desktops inside Termalith", () => {
+    expect(desktopHint("rdp", client, true)).toContain("inside Termalith");
+    expect(desktopHint("rdp", client, true)).not.toContain("external window");
+    expect(desktopHint("rdp", client, false)).toContain("Windows App (external window)");
+  });
+  it("says that a session without a client opens inside Termalith", () => {
+    expect(desktopHint("vnc", null, false)).toMatch(/^No VNC client is installed, so this session opens inside/);
+  });
+  it("mentions the password only where Termalith asks for it", () => {
+    expect(desktopHint("rdp", { ...client, asksPasswordFirst: true }, false)).toContain("asked for the password");
+  });
+});
+
+describe("x11Hint", () => {
+  it("asks for an X server only where one must be installed", () => {
+    expect(x11Hint("windows")).toContain("nothing installed");
+    expect(x11Hint("mac")).toContain("XQuartz");
+    expect(x11Hint("other")).not.toContain("install");
+  });
+  it("knows the system from the platform string", () => {
+    expect(currentSystem("Win32")).toBe("windows");
+    expect(currentSystem("MacIntel")).toBe("mac");
+    expect(currentSystem("Linux x86_64")).toBe("other");
+  });
+});

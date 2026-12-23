@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::host_key::{HostKeyDecider, HostKeyDecision, HostKeyInfo, HostKeyStatus};
 use crate::kbd::{KbdInteractive, offers_kbd};
 use crate::known_hosts::KnownHostsStore;
+use crate::sftp::sftp_config;
 use crate::x11::X11Forward;
 use crate::{SftpClient, SshError, algorithms};
 
@@ -625,7 +626,7 @@ impl SshSession {
     pub async fn sftp(&self) -> Result<SftpClient, SshError> {
         let ch = self.handle.channel_open_session().await?;
         ch.request_subsystem(true, "sftp").await?;
-        let session = SftpSession::new(ch.into_stream()).await?;
+        let session = SftpSession::new_with_config(ch.into_stream(), sftp_config()).await?;
         Ok(SftpClient::new(session))
     }
 
@@ -700,7 +701,7 @@ impl SshSession {
                 ));
             }
         }
-        let session = SftpSession::new(stream).await?;
+        let session = SftpSession::new_with_config(stream, sftp_config()).await?;
         Ok(SftpClient::new(session))
     }
 

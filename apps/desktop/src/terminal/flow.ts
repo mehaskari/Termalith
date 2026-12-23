@@ -80,10 +80,9 @@ export class InputQueue {
 
   /** Resolves once everything typed so far was sent (or reported). */
   push(data: string): Promise<void> {
+    if (!data) return this.running ?? Promise.resolve();
     this.pending += data;
-    this.running ??= this.drain().finally(() => {
-      this.running = null;
-    });
+    this.running ??= this.drain();
     return this.running;
   }
 
@@ -99,5 +98,8 @@ export class InputQueue {
         }
       }
     }
+    // Cleared in the same step that found nothing left, so input arriving
+    // right after starts a new run instead of waiting for the next key.
+    this.running = null;
   }
 }

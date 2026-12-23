@@ -103,6 +103,19 @@ describe("InputQueue", () => {
     expect(sent).toEqual(["s", "how ver\r", "x"]);
   });
 
+  it("never leaves a key behind when it arrives as the last write ends", async () => {
+    for (let gap = 0; gap < 8; gap++) {
+      const sent: string[] = [];
+      const queue = new InputQueue(async (data) => void sent.push(data), () => {});
+      void queue.push("");
+      void queue.push("a");
+      for (let i = 0; i < gap; i++) await Promise.resolve();
+      void queue.push("b");
+      await tick();
+      expect(sent.join("")).toBe("ab");
+    }
+  });
+
   it("splits a large paste and keeps later keys behind it", async () => {
     const sent: string[] = [];
     const queue = new InputQueue(async (data) => void sent.push(data), () => {});

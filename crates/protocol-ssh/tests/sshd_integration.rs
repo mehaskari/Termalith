@@ -756,6 +756,37 @@ async fn interactive_shell_on_remote_pty() {
     sess.disconnect().await.unwrap();
 }
 
+/// Queued output is handed on together: nothing may get lost, change its
+/// place or come after the exit status.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lot_of_output_arrives_complete_and_before_the_exit_status() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    let sess = connect_trusted(&s).await;
+    let mut shell = sess.open_shell(80, 24).await.unwrap();
+    shell.write(b"seq 1 30000; exit 5\n").await.unwrap();
+    let mut out = Vec::new();
+    let code = loop {
+        match tokio::time::timeout(Duration::from_secs(30), shell.next_event())
+            .await
+            .expect("more output")
+        {
+            ShellEvent::Output(data) => {
+                assert!(!data.is_empty() && data.len() < 128 * 1024);
+                out.extend_from_slice(&data);
+            }
+            ShellEvent::Exited(code) => break code,
+            ShellEvent::Closed => panic!("closed without exit status"),
+        }
+    };
+    assert_eq!(code, 5);
+    let expected: String = (1..=30_000).map(|i| format!("{i}\n")).collect();
+    // Without \r: a terminal on macOS now and then sends two.
+    let out = String::from_utf8_lossy(&out).replace('\r', "");
+    assert!(out.contains(&expected), "output is not complete");
+    sess.disconnect().await.unwrap();
+}
+
 // ---------------------------------------------------------------- SFTP
 
 fn write_test_file(path: &Path, len: usize) -> String {

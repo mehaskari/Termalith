@@ -693,7 +693,10 @@ impl SshSession {
         ch.request_shell(true).await?;
         let (reader, writer) = ch.split();
         Ok(ShellChannel {
-            reader: ShellReader { inner: reader },
+            reader: ShellReader {
+                inner: reader,
+                waiting: None,
+            },
             writer: ShellWriter { inner: writer },
         })
     }
@@ -970,19 +973,48 @@ impl ShellChannel {
     }
 }
 
+/// Output is handed on in pieces of about this size at most.
+const MAX_OUTPUT: usize = 64 * 1024;
+
 pub struct ShellReader {
     inner: ChannelReadHalf,
+    /// Taken from the channel while collecting output, but not output.
+    waiting: Option<Option<ChannelMsg>>,
 }
 
 impl ShellReader {
+    /// `output` and what already arrived after it. Servers send a packet per
+    /// line or less, and each event costs a trip to the window. Never waits:
+    /// a single key's echo is passed on at once.
+    fn with_queued(&mut self, mut output: Vec<u8>) -> Vec<u8> {
+        let mut cx = Context::from_waker(Waker::noop());
+        while output.len() < MAX_OUTPUT {
+            // Dropping `wait()` loses nothing: it only receives.
+            match pin!(self.inner.wait()).poll(&mut cx) {
+                Poll::Ready(Some(
+                    ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. },
+                )) => output.extend_from_slice(&data),
+                Poll::Ready(other) => {
+                    self.waiting = Some(other);
+                    break;
+                }
+                Poll::Pending => break,
+            }
+        }
+        output
+    }
+
     /// Next event; `Closed` once the channel is gone.
     pub async fn next_event(&mut self) -> ShellEvent {
         loop {
-            match self.inner.wait().await {
+            let msg = match self.waiting.take() {
+                Some(msg) => msg,
+                None => self.inner.wait().await,
+            };
+            match msg {
                 None | Some(ChannelMsg::Close) => return ShellEvent::Closed,
-                Some(ChannelMsg::Data { data }) => return ShellEvent::Output(data.to_vec()),
-                Some(ChannelMsg::ExtendedData { data, .. }) => {
-                    return ShellEvent::Output(data.to_vec());
+                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                    return ShellEvent::Output(self.with_queued(data.to_vec()));
                 }
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
                     return ShellEvent::Exited(exit_status);

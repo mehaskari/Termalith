@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_RECENT, readRecent, rememberRecent, withRecent } from "../app/recent";
 import { type Tab, linkState, needsCloseConfirm, sessionLinks } from "../app/tabs";
+import { isPreview } from "./AboutDialog";
 import { matchSessions } from "./HomeView";
 import { SESSION_TYPES, lookInUse, optionsInUse } from "./SessionDialog";
 import { DEFAULT_SETTINGS } from "../terminal/api";
@@ -153,5 +154,13 @@ describe("settings dialog", () => {
     expect(needsCloseConfirm(tab({ terminalId: undefined }), true)).toBe(false);
     expect(needsCloseConfirm(tab({ kind: "local", terminalId: 4 }), true)).toBe(false);
     expect(needsCloseConfirm(tab({ kind: "home" }), true)).toBe(false);
+  });
+});
+
+describe("version in About", () => {
+  it("is marked as a preview only for pre-releases", () => {
+    expect(isPreview("0.8.1")).toBe(false);
+    expect(isPreview("1.0.0-rc.1")).toBe(true);
+    expect(isPreview(undefined)).toBe(false);
   });
 });

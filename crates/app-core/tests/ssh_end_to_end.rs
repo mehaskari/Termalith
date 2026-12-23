@@ -945,6 +945,163 @@ async fn remote_folder_downloads_with_its_subfolders() {
     }
 }
 
+/// Everything below `dir`: relative path and content.
+fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let rel = path.strip_prefix(dir).unwrap().to_path_buf();
+                out.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// Small files travel several at a time: each must still get its own content,
+/// up and down, with nothing left over and all bytes counted once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_with_many_small_files_arrives_complete() {
+    use app_core::{Download, TransferEvent, Transfers};
+    let Some(r) = rig() else { return };
+    let session = trusted_connection(&r).await;
+    let (sink, _c) = collector();
+    let id = r
+        .hub
+        .open_ssh(session, TerminalSize::new(80, 24).unwrap(), sink)
+        .await
+        .unwrap();
+    let sftp = r.hub.sftp(id).await.unwrap();
+
+    let here = tempfile::tempdir().unwrap();
+    let many = here.path().join("many");
+    std::fs::create_dir_all(many.join("sub/deep")).unwrap();
+    for i in 0..60usize {
+        let dir = ["", "sub", "sub/deep"][i % 3];
+        let data = format!("file {i} ").repeat(i * 37);
+        std::fs::write(many.join(dir).join(format!("f{i}.txt")), data).unwrap();
+    }
+    // Large ones between the small ones.
+    std::fs::write(many.join("f30.bin"), vec![7u8; 700_000]).unwrap();
+    std::fs::write(many.join("sub/f31.bin"), vec![8u8; 400_000]).unwrap();
+    let sent = tree(&many);
+
+    let transfers = Arc::new(Transfers::default());
+    let up = r.sshd.path("small");
+    std::fs::create_dir(&up).unwrap();
+    let (sink, mut rx) = event_sink();
+    transfers
+        .start_upload(
+            sftp.clone(),
+            many.clone(),
+            &r.sshd.remote("small"),
+            "c",
+            sink,
+        )
+        .unwrap();
+    let ev = wait_event(&mut rx).await;
+    assert!(matches!(ev, TransferEvent::Done { .. }), "{ev:?}");
+    assert!(tree(&up.join("many")) == sent, "uploaded files differ");
+
+    let dest = here.path().join("back");
+    std::fs::create_dir(&dest).unwrap();
+    let (sink, mut rx) = event_sink();
+    transfers
+        .start_folder_download(
+            sftp.clone(),
+            Download {
+                remote_dir: &r.sshd.remote("small"),
+                name: "many",
+                size: None,
+                dest_dir: dest.clone(),
+                connection: "c",
+            },
+            sink,
+        )
+        .unwrap();
+    let (mut seen, all) = (0, sent.values().map(|d| d.len() as u64).sum());
+    loop {
+        match rx.recv().await.unwrap() {
+            TransferEvent::Progress { transferred, .. } => {
+                assert!(transferred > seen && transferred <= all);
+                seen = transferred;
+            }
+            TransferEvent::Queued => {}
+            TransferEvent::Done { .. } => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(tree(&dest.join("many")) == sent, "downloaded files differ");
+}
+
+/// Several files are half done when a folder download is stopped: cancelling
+/// removes them all, and after a pause each one is continued correctly.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_download_with_several_files_under_way_can_be_stopped() {
+    use app_core::{Download, TransferEvent, Transfers};
+    let Some(r) = rig() else { return };
+    let session = trusted_connection(&r).await;
+    let sftp = r.hub.sftp(r.hub.open_files(session)).await.unwrap();
+    let many = r.sshd.path("stop").join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for i in 0..600usize {
+        let data: Vec<u8> = (0..60_000).map(|b| (b * 7 + i) as u8).collect();
+        std::fs::write(many.join(format!("f{i}")), data).unwrap();
+    }
+    let sent = tree(&many);
+    let transfers = Arc::new(Transfers::default());
+    let dest = tempfile::tempdir().unwrap();
+
+    for pause in [false, true] {
+        let (sink, mut rx) = event_sink();
+        let id = transfers
+            .start_folder_download(
+                sftp.clone(),
+                Download {
+                    remote_dir: &r.sshd.remote("stop"),
+                    name: "many",
+                    size: None,
+                    dest_dir: dest.path().to_path_buf(),
+                    connection: "c",
+                },
+                sink,
+            )
+            .unwrap();
+        // Stopped as soon as something arrived.
+        while !matches!(rx.recv().await, Some(TransferEvent::Progress { .. })) {}
+        if pause {
+            assert!(transfers.pause(id));
+        } else {
+            assert!(transfers.cancel(id));
+        }
+        let ev = wait_event(&mut rx).await;
+        let name = if pause { "many (1)" } else { "many" };
+        let got = dest.path().join(name);
+        if !pause {
+            assert!(matches!(ev, TransferEvent::Cancelled), "{ev:?}");
+            // Only finished files are left, and those are complete.
+            let left = tree(&got);
+            assert!(left.len() < sent.len());
+            for (file, data) in left {
+                assert!(sent.get(&file) == Some(&data), "{file:?} is not complete");
+            }
+            continue;
+        }
+        assert!(matches!(ev, TransferEvent::Paused), "{ev:?}");
+        assert!(tree(&got).len() < sent.len());
+        let (sink, mut rx) = event_sink();
+        transfers.retry(id, sink).unwrap();
+        let ev = wait_event(&mut rx).await;
+        assert!(matches!(ev, TransferEvent::Done { .. }), "{ev:?}");
+        assert!(tree(&got) == sent, "the files differ after a pause");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn file_browser_transfers_over_the_terminal_connection() {
     use app_core::{TransferEvent, Transfers};
@@ -1686,6 +1843,10 @@ async fn file_browser_without_a_shell_and_a_shell_on_its_connection() {
         .await
         .unwrap();
     assert_eq!(r.hub.connection_users(files).unwrap(), 2);
+    // From now on uploads must leave room for typing: a new SFTP channel.
+    let after = r.hub.sftp(files).await.unwrap();
+    assert!(!Arc::ptr_eq(&sftp, &after));
+    assert!(!after.list(&r.sshd.remote("")).await.unwrap().is_empty());
     // Output the shell computes (not just the echoed input).
     let (cmd, expect): (&[u8], &str) = if cfg!(windows) {
         (b"set /a 6*7+1000\r", "1042")

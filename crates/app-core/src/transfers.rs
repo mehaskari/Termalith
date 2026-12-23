@@ -73,10 +73,120 @@ pub enum TransferEvent {
     Paused,
 }
 
+/// Files of a folder up to this size are transferred several at a time (see
+/// [`RemoteFiles::small_files_at_once`]). Together they queue no more than
+/// one large file does, so typing in the same connection's terminal does not
+/// lag more.
+const SMALL_FILE: u64 = 64 * 1024;
+
 type Progress = Box<dyn FnMut(u64) + Send>;
 type OpFuture = Pin<Box<dyn Future<Output = Result<String, SshError>> + Send>>;
 /// One attempt of a transfer: returns the destination on success.
 type Op = Arc<dyn Fn(CancellationToken, Progress) -> OpFuture + Send + Sync>;
+
+/// The bytes of one file of a [`Batch`], added to the folder's progress.
+#[derive(Clone)]
+struct FileProgress {
+    /// Bytes of the whole folder, and who wants to know.
+    folder: Arc<Mutex<(u64, Progress)>>,
+    /// Bytes of this file already counted.
+    counted: Arc<AtomicU64>,
+}
+
+impl FileProgress {
+    fn at(&self, bytes: u64) {
+        let new = bytes.saturating_sub(self.counted.fetch_max(bytes, Ordering::Relaxed));
+        if new > 0 {
+            let mut folder = self.folder.lock().unwrap_or_else(|e| e.into_inner());
+            folder.0 += new;
+            let total = folder.0;
+            (folder.1)(total);
+        }
+    }
+}
+
+/// The files of one folder transfer: small ones several at a time, large
+/// ones (or of unknown size) one after the other. The first error stops all.
+struct Batch {
+    tasks: tokio::task::JoinSet<Result<(), SshError>>,
+    folder: Arc<Mutex<(u64, Progress)>>,
+    /// Cancelled with the transfer, or when one file failed.
+    cancel: CancellationToken,
+    at_once: usize,
+}
+
+impl Batch {
+    /// `at_once`: how many small files may be under way together.
+    fn new(at_once: usize, cancel: &CancellationToken, progress: Progress) -> Self {
+        Self {
+            tasks: tokio::task::JoinSet::new(),
+            folder: Arc::new(Mutex::new((0, progress))),
+            cancel: cancel.child_token(),
+            at_once,
+        }
+    }
+
+    fn file(&self) -> FileProgress {
+        FileProgress {
+            folder: Arc::clone(&self.folder),
+            counted: Arc::default(),
+        }
+    }
+
+    /// Waits until fewer than `count` files are under way.
+    async fn wait_below(&mut self, count: usize) -> Result<(), SshError> {
+        while self.tasks.len() >= count {
+            match self.tasks.join_next().await {
+                Some(done) => joined(done)?,
+                None => break,
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts the transfer of one file, once there is room for it.
+    async fn start<F>(
+        &mut self,
+        size: Option<u64>,
+        transfer: impl FnOnce(CancellationToken, FileProgress) -> F,
+    ) -> Result<(), SshError>
+    where
+        F: Future<Output = Result<u64, SshError>> + Send + 'static,
+    {
+        let small = size.is_some_and(|s| s <= SMALL_FILE);
+        self.wait_below(if small { self.at_once } else { 1 })
+            .await?;
+        if self.cancel.is_cancelled() {
+            return Err(SshError::Cancelled);
+        }
+        let progress = self.file();
+        let transfer = transfer(self.cancel.clone(), progress.clone());
+        self.tasks.spawn(async move {
+            progress.at(transfer.await?);
+            Ok(())
+        });
+        Ok(())
+    }
+
+    /// Waits for every file; `so_far` is how starting them went. After an
+    /// error the others are stopped, but not dropped halfway: they leave
+    /// their partial files in a state a retry can continue.
+    async fn finish(mut self, mut so_far: Result<(), SshError>) -> Result<(), SshError> {
+        loop {
+            if so_far.is_err() {
+                self.cancel.cancel();
+            }
+            match self.tasks.join_next().await {
+                Some(done) => so_far = so_far.and(joined(done)),
+                None => return so_far,
+            }
+        }
+    }
+}
+
+fn joined(done: Result<Result<(), SshError>, tokio::task::JoinError>) -> Result<(), SshError> {
+    done.unwrap_or_else(|e| Err(SshError::Io(std::io::Error::other(e))))
+}
 
 /// Removes what an unfinished transfer left behind (partial files).
 type Cleanup = Arc<dyn Fn() + Send + Sync>;
@@ -390,19 +500,19 @@ impl Transfers {
         };
         // The local folder, once created, so retries reuse it.
         let chosen: Arc<Mutex<Option<PathBuf>>> = Arc::default();
-        // The file being downloaded: its partial file and how the listing
-        // described it, so a retry continues it only if it is unchanged.
-        type Current = Option<(PathBuf, (Option<u64>, Option<u32>))>;
+        // The files being downloaded: their partial files and how the listing
+        // described them, so a retry continues one only if it is unchanged.
+        type Current = HashMap<PathBuf, (Option<u64>, Option<u32>)>;
         let current: Arc<Mutex<Current>> = Arc::default();
         let cleanup: Cleanup = {
             let current = Arc::clone(&current);
             Arc::new(move || {
-                if let Some((p, _)) = current.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                for (p, _) in current.lock().unwrap_or_else(|e| e.into_inner()).drain() {
                     let _ = std::fs::remove_file(p);
                 }
             })
         };
-        let op: Op = Arc::new(move |cancel, mut progress| {
+        let op: Op = Arc::new(move |cancel, progress| {
             let (files, remote, name, dest_dir, chosen, current) = (
                 files.clone(),
                 remote.clone(),
@@ -429,86 +539,115 @@ impl Transfers {
                 // FTP where every listing is a new connection.
                 let mut pending: VecDeque<Vec<String>> = VecDeque::from([Vec::new()]);
                 let mut entries = 0usize;
-                let mut done = 0u64;
-                while let Some(rel) = pending.pop_front() {
-                    if cancel.is_cancelled() {
-                        return Err(SshError::Cancelled);
-                    }
-                    let dir = rel
-                        .iter()
-                        .fold(remote.clone(), |acc, p| remote_join(&acc, p));
-                    let local_dir = rel.iter().fold(root.clone(), |acc, p| acc.join(p));
-                    std::fs::create_dir_all(&local_dir)?;
-                    let mut list = files.list(&dir).await?;
-                    list.sort_by(|a, b| a.name.cmp(&b.name));
-                    for e in list {
-                        if e.name == "." || e.name == ".." {
-                            continue;
+                let mut batch = Batch::new(files.small_files_at_once(), &cancel, progress);
+                let started = async {
+                    while let Some(rel) = pending.pop_front() {
+                        if cancel.is_cancelled() {
+                            return Err(SshError::Cancelled);
                         }
-                        let is_dir = match e.kind {
-                            RemoteKind::Dir => true,
-                            RemoteKind::File => false,
-                            // Symbolic links are not followed.
-                            _ => continue,
-                        };
-                        entries += 1;
-                        if entries > MAX_DOWNLOAD_ENTRIES {
-                            return Err(SshError::Remote(format!(
-                                "{remote} has more than {MAX_DOWNLOAD_ENTRIES} entries"
-                            )));
-                        }
-                        let from = remote_join(&dir, &e.name);
-                        if safe_file_name(&e.name).is_err() {
-                            return Err(SshError::Remote(format!(
-                                "{from}: the name is not allowed on this computer"
-                            )));
-                        }
-                        if is_dir {
-                            if rel.len() + 1 > MAX_FOLDER_LEVELS {
+                        let dir = rel
+                            .iter()
+                            .fold(remote.clone(), |acc, p| remote_join(&acc, p));
+                        let local_dir = rel.iter().fold(root.clone(), |acc, p| acc.join(p));
+                        std::fs::create_dir_all(&local_dir)?;
+                        let mut list = files.list(&dir).await?;
+                        list.sort_by(|a, b| a.name.cmp(&b.name));
+                        for e in list {
+                            if e.name == "." || e.name == ".." {
+                                continue;
+                            }
+                            let is_dir = match e.kind {
+                                RemoteKind::Dir => true,
+                                RemoteKind::File => false,
+                                // Symbolic links are not followed.
+                                _ => continue,
+                            };
+                            entries += 1;
+                            if entries > MAX_DOWNLOAD_ENTRIES {
                                 return Err(SshError::Remote(format!(
-                                    "{remote} is nested too deeply"
+                                    "{remote} has more than {MAX_DOWNLOAD_ENTRIES} entries"
                                 )));
                             }
-                            let mut child = rel.clone();
-                            child.push(e.name);
-                            pending.push_back(child);
-                            continue;
-                        }
-                        let local = local_dir.join(&e.name);
-                        // A retry keeps files an earlier attempt finished.
-                        if retrying
-                            && let Some(size) = e.size
-                            && std::fs::metadata(&local).is_ok_and(|m| m.len() == size)
-                        {
-                            done += size;
-                            progress(done);
-                            continue;
-                        }
-                        let partial = partial_path(&local);
-                        let key = (e.size, e.modified);
-                        {
-                            let mut cur = current.lock().unwrap_or_else(|e| e.into_inner());
-                            if cur
-                                .as_ref()
-                                .is_some_and(|(p, k)| *p == partial && *k != key)
+                            let from = remote_join(&dir, &e.name);
+                            if safe_file_name(&e.name).is_err() {
+                                return Err(SshError::Remote(format!(
+                                    "{from}: the name is not allowed on this computer"
+                                )));
+                            }
+                            if is_dir {
+                                if rel.len() + 1 > MAX_FOLDER_LEVELS {
+                                    return Err(SshError::Remote(format!(
+                                        "{remote} is nested too deeply"
+                                    )));
+                                }
+                                let mut child = rel.clone();
+                                child.push(e.name);
+                                pending.push_back(child);
+                                continue;
+                            }
+                            let local = local_dir.join(&e.name);
+                            // A retry keeps files an earlier attempt finished.
+                            if retrying
+                                && let Some(size) = e.size
+                                && std::fs::metadata(&local).is_ok_and(|m| m.len() == size)
                             {
+                                batch.file().at(size);
+                                continue;
+                            }
+                            let partial = partial_path(&local);
+                            // Two names can be one file here (`a` and `A` on
+                            // macOS and Windows): never write both at once.
+                            if partial.exists() {
+                                batch.wait_below(1).await?;
+                            }
+                            let key = (e.size, e.modified);
+                            let before = current
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(partial.clone(), key);
+                            if before.is_some_and(|k| k != key) {
                                 let _ = std::fs::remove_file(&partial);
                             }
-                            *cur = Some((partial.clone(), key));
+                            if e.size.is_some_and(|size| {
+                                std::fs::metadata(&partial).is_ok_and(|m| m.len() > size)
+                            }) {
+                                let _ = std::fs::remove_file(&partial);
+                            }
+                            // Made here, so the next name is checked against it.
+                            std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&partial)?;
+                            let (files, current) = (files.clone(), Arc::clone(&current));
+                            batch
+                                .start(e.size, move |cancel, progress| async move {
+                                    let result = files
+                                        .download_resume(&from, &local, &partial, &cancel, |n| {
+                                            progress.at(n)
+                                        })
+                                        .await;
+                                    if result.is_ok() {
+                                        current
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .remove(&partial);
+                                    } else if std::fs::metadata(&partial)
+                                        .is_ok_and(|m| m.len() == 0)
+                                    {
+                                        let _ = std::fs::remove_file(&partial);
+                                    }
+                                    result
+                                })
+                                .await?;
                         }
-                        if e.size.is_some_and(|size| {
-                            std::fs::metadata(&partial).is_ok_and(|m| m.len() > size)
-                        }) {
-                            let _ = std::fs::remove_file(&partial);
-                        }
-                        let n = files
-                            .download_resume(&from, &local, &partial, &cancel, |n| {
-                                progress(done + n)
-                            })
-                            .await?;
-                        *current.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        done += n;
                     }
+                    Ok(())
+                }
+                .await;
+                batch.finish(started).await?;
+                // Left from an earlier attempt: files gone from the server.
+                for (p, _) in current.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+                    let _ = std::fs::remove_file(p);
                 }
                 Ok(root.to_string_lossy().into_owned())
             })
@@ -597,7 +736,7 @@ impl Transfers {
         };
         // Set once the remote folder is ours, so retries may reuse it.
         let created = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let op: Op = Arc::new(move |cancel, mut progress| {
+        let op: Op = Arc::new(move |cancel, progress| {
             let (files, tree, remote, created) = (
                 files.clone(),
                 Arc::clone(&tree),
@@ -627,19 +766,33 @@ impl Transfers {
                     }
                     mkdir(path_of(dir)).await?;
                 }
-                let mut done = 0u64;
                 let opts = TransferOptions {
                     overwrite: true,
                     ..TransferOptions::default()
                 };
-                for file in &tree.files {
-                    let n = files
-                        .upload(&file.path, &path_of(&file.rel), opts, &cancel, |n| {
-                            progress(done + n)
-                        })
-                        .await?;
-                    done += n;
+                let mut batch = Batch::new(files.small_files_at_once(), &cancel, progress);
+                let mut names = std::collections::HashSet::new();
+                let started = async {
+                    for file in &tree.files {
+                        // Two names can be one file on the server (`a` and
+                        // `A`): never write both at once.
+                        let to = path_of(&file.rel);
+                        if !names.insert(to.to_lowercase()) {
+                            batch.wait_below(1).await?;
+                        }
+                        let (files, from) = (files.clone(), file.path.clone());
+                        batch
+                            .start(Some(file.size), move |cancel, progress| async move {
+                                files
+                                    .upload(&from, &to, opts, &cancel, |n| progress.at(n))
+                                    .await
+                            })
+                            .await?;
+                    }
+                    Ok(())
                 }
+                .await;
+                batch.finish(started).await?;
                 Ok(remote)
             })
         });
@@ -850,6 +1003,74 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use tokio::sync::mpsc;
+
+    /// Counts how many files of a batch run at once.
+    async fn most_at_once(at_once: usize, sizes: &[Option<u64>]) -> (usize, u64) {
+        let (now, most) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let seen = Arc::new(AtomicU64::new(0));
+        let total = Arc::clone(&seen);
+        let progress: Progress = Box::new(move |n| {
+            assert!(total.swap(n, Ordering::SeqCst) < n, "progress only grows");
+        });
+        let mut batch = Batch::new(at_once, &CancellationToken::new(), progress);
+        for size in sizes {
+            let (now, most) = (Arc::clone(&now), Arc::clone(&most));
+            batch
+                .start(*size, move |_, progress| async move {
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    progress.at(4);
+                    for _ in 0..20 {
+                        tokio::task::yield_now().await;
+                    }
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    Ok(10)
+                })
+                .await
+                .unwrap();
+        }
+        batch.finish(Ok(())).await.unwrap();
+        let most = most.load(Ordering::SeqCst) as usize;
+        (most, seen.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn small_files_of_a_folder_run_together_and_large_ones_do_not() {
+        assert_eq!(most_at_once(8, &[Some(100); 40]).await, (8, 400));
+        assert_eq!(most_at_once(1, &[Some(100); 5]).await, (1, 50));
+        assert_eq!(most_at_once(8, &[Some(SMALL_FILE + 1); 5]).await, (1, 50));
+        assert_eq!(most_at_once(8, &[None; 5]).await, (1, 50));
+    }
+
+    #[tokio::test]
+    async fn a_failed_file_stops_the_others_and_its_error_is_kept() {
+        let parent = CancellationToken::new();
+        let mut batch = Batch::new(8, &parent, Box::new(|_| {}));
+        let stopped = Arc::new(AtomicU64::new(0));
+        for _ in 0..3 {
+            let stopped = Arc::clone(&stopped);
+            batch
+                .start(Some(1), move |cancel, _| async move {
+                    cancel.cancelled().await;
+                    stopped.fetch_add(1, Ordering::SeqCst);
+                    Err(SshError::Cancelled)
+                })
+                .await
+                .unwrap();
+        }
+        batch
+            .start(Some(1), |_, _| async {
+                Err(SshError::Remote("no permission".into()))
+            })
+            .await
+            .unwrap();
+        let r = batch.finish(Ok(())).await;
+        assert!(matches!(r, Err(SshError::Remote(_))), "{r:?}");
+        assert_eq!(stopped.load(Ordering::SeqCst), 3, "waited for all of them");
+        assert!(
+            !parent.is_cancelled(),
+            "the transfer itself was not cancelled"
+        );
+    }
 
     #[tokio::test]
     async fn the_limit_can_grow_and_shrink() {

@@ -35,7 +35,8 @@ through the proxy in [Settings](settings.md).
 
 ### Log in automatically
 
-With a **Username** filled in, tick **Log in automatically** in the session.
+Tick **Log in automatically** in the session, then type a **Username** or
+choose a **Credential**.
 When the device asks `Username:` or `login:`, Termalith types the user name;
 when it asks `Password:`, it types the password. Each is typed once, within
 the first minute after connecting; if the device asks again or says the

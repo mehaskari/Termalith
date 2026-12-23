@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, FolderPlus, Laptop, Plus, Search, Star, Usb, Wrench } from "lucide-react";
 import type { SessionRecord } from "../terminal/api";
 import { type LinkState, LinkLight, ProtocolBadge } from "./icons";
@@ -42,11 +42,7 @@ function SessionLine({ s, link, onOpen }: { s: SessionRecord; link?: LinkState; 
   );
 }
 
-/**
- * The start screen: connect by typing (a saved session or user@host),
- * the common first steps, and the sessions used last and starred.
- */
-export function HomeView(p: {
+interface Props {
   sessions: SessionRecord[];
   recent: string[];
   links: Map<string, LinkState>;
@@ -58,7 +54,15 @@ export function HomeView(p: {
   onSerial: () => void;
   onTools: () => void;
   onImport: () => void;
-}) {
+}
+
+export type HomeHandlers = Omit<Props, "sessions" | "recent" | "links">;
+
+/**
+ * The start screen: connect by typing (a saved session or user@host),
+ * the common first steps, and the sessions used last and starred.
+ */
+export const HomeView = memo(function HomeView(p: Props) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -208,4 +212,4 @@ export function HomeView(p: {
       </div>
     </div>
   );
-}
+});

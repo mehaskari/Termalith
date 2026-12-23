@@ -320,8 +320,17 @@ async fn plain_connection(host: &str, port: u16) -> Result<Stream, FtpError> {
         .map_err(|e| FtpError::Connect(e.to_string()))?
         .next()
         .ok_or_else(|| FtpError::Connect("no address".into()))?;
-    let mut ftp = Stream::connect_timeout(addr, CONNECT_TIMEOUT)
+    // `CONNECT_TIMEOUT` covers only TCP; the greeting may take longer (some
+    // servers look up our name first), but not forever.
+    let connecting = Stream::connect_timeout(addr, CONNECT_TIMEOUT);
+    let mut ftp = tokio::time::timeout(IO_TIMEOUT, connecting)
         .await
+        .map_err(|_| {
+            FtpError::Connect(format!(
+                "{host}:{port} accepts connections but sends no FTP greeting. \
+                 A server for implicit FTPS (often port 990) needs Implicit TLS"
+            ))
+        })?
         .map_err(|e| FtpError::Connect(e.to_string()))?;
     // Data connections go to the host we chose, never to an address the
     // server names (FTP bounce, private addresses behind NAT).
@@ -766,6 +775,26 @@ mod tests {
             .await
             .expect("gives up by itself");
         assert!(matches!(r, Err(FtpError::Timeout)), "{r:?}");
+    }
+
+    /// As an implicit FTPS server does when it is asked for a plain greeting.
+    #[tokio::test]
+    async fn a_server_without_a_greeting_is_given_up() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _connection = listener.accept().await.unwrap();
+            // From here on only time can pass.
+            tokio::time::pause();
+            std::future::pending::<()>().await;
+        });
+        let r = tokio::time::timeout(IO_TIMEOUT * 10, read_certificate("127.0.0.1", port, false))
+            .await
+            .expect("gives up by itself");
+        let Err(FtpError::Connect(e)) = r else {
+            panic!("{r:?}");
+        };
+        assert!(e.contains("Implicit TLS"), "{e}");
     }
 
     #[test]

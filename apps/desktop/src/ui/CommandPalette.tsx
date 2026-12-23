@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 
 export interface PaletteItem {
   id: string;
@@ -34,11 +34,18 @@ export function CommandPalette({ items, typed, onClose }: Props) {
     () => [...(typed?.(query) ?? []), ...filterPalette(items, query)].slice(0, 50),
     [items, query, typed],
   );
+  /** What had the keyboard before (the terminal), and gets it back on Escape. */
+  const opener = useRef(document.activeElement);
+  const dismiss = () => {
+    onClose();
+    if (opener.current instanceof HTMLElement) opener.current.focus();
+  };
   const current = Math.min(index, Math.max(0, shown.length - 1));
 
   function run(item: PaletteItem | undefined) {
     if (!item) return;
-    onClose();
+    // An action that shows something else takes the keyboard after this.
+    dismiss();
     item.run();
   }
 
@@ -54,12 +61,12 @@ export function CommandPalette({ items, typed, onClose }: Props) {
       run(shown[current]);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      dismiss();
     }
   }
 
   return (
-    <div className="palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
       <div className="palette" role="dialog" aria-label="Command palette">
         <input
           autoFocus

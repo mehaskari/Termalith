@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { TerminalView } from "./terminal/TerminalView";
 import {
@@ -89,14 +89,27 @@ import { SettingsDialog } from "./ui/SettingsDialog";
 import { UnlockDialog } from "./ui/MasterPassword";
 import { SerialDialog } from "./ui/SerialDialog";
 import { TransferSessionsDialog } from "./ui/TransferSessionsDialog";
-import { type Tab, linkState, moveBlocker, needsCloseConfirm, sessionLinks, useTabs } from "./app/tabs";
+import {
+  type Tab,
+  closeOthersPlan,
+  duplicateKind,
+  linkState,
+  moveBlocker,
+  needsCloseConfirm,
+  patched,
+  sameLinks,
+  sessionLinks,
+  useTabs,
+} from "./app/tabs";
+import { asksBeforeOpening } from "./app/bulkOpen";
 import { readRecent, rememberRecent } from "./app/recent";
 import { AppRail } from "./ui/AppRail";
 import { FileDiff, FilePen, House, Wrench } from "lucide-react";
-import { HomeView } from "./ui/HomeView";
-import { LinkLight } from "./ui/icons";
+import { type HomeHandlers, HomeView } from "./ui/HomeView";
+import { LinkLight, type LinkState } from "./ui/icons";
 import { useMasterPassword } from "./app/useMasterPassword";
 import { useIdleLock } from "./app/useIdleLock";
+import { useHandlers } from "./app/useHandlers";
 import { useTheme } from "./app/useTheme";
 import { useConnectionPrompts } from "./app/useConnectionPrompts";
 import { useShortcuts } from "./app/useShortcuts";
@@ -110,9 +123,9 @@ import { UserNameDialog } from "./ui/UserNameDialog";
 import { BulkEditDialog, applyBulk } from "./ui/BulkEditDialog";
 import { UpdateToast, dismissedVersion } from "./ui/UpdateToast";
 import { SessionIconGlyph } from "./ui/sessionIcons";
-import { Sidebar } from "./ui/Sidebar";
+import { Sidebar, type SidebarHandlers } from "./ui/Sidebar";
 import { type TypedConnection, parseTypedConnection } from "./ui/commandLine";
-import { allFolderPaths, applyTypedConnection, emptyForm, normalizeFolder, parseForm, targetLabel } from "./ui/sessionList";
+import { allFolderPaths, applyTypedConnection, copyName, emptyForm, normalizeFolder, parseForm, targetLabel } from "./ui/sessionList";
 
 const RECONNECT_DELAY_MS = 5000;
 
@@ -127,6 +140,14 @@ function TabGlyph({ kind }: { kind: Tab["kind"] }) {
   return Glyph ? <Glyph size={14} className="tab-glyph" aria-hidden="true" /> : <span className={`tab-kind ${kind}`} aria-hidden="true" />;
 }
 
+/** What closing the other tabs ends. */
+function othersText(connected: number): string {
+  if (connected === 0) return "The other tabs will close.";
+  return connected === 1
+    ? "One of them is still connected. Closing it ends the connection."
+    : `${connected} of them are still connected. Closing them ends the connections.`;
+}
+
 export function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const { unlockOpen, setUnlockOpen, masterProtected, refreshMaster } = useMasterPassword();
@@ -134,7 +155,7 @@ export function App() {
   const canSave = (info?.secretsAvailable ?? false) && (!info?.portable || masterProtected);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [recent, setRecent] = useState<string[]>(() => readRecent());
-  const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab } =
+  const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab, reconnectTab } =
     useTabs();
   const [sessionDialog, setSessionDialog] = useState<SessionDialogState | null>(null);
   const { passwordRequest, askPassword, answerPassword } = usePasswordPrompts();
@@ -146,6 +167,10 @@ export function App() {
   const [bulkDelete, setBulkDelete] = useState<SessionRecord[] | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<Tab | null>(null);
   const [confirmClose, setConfirmClose] = useState<Tab | null>(null);
+  /** "Close others" would end connections: the tab to keep. */
+  const [confirmOthers, setConfirmOthers] = useState<number | null>(null);
+  /** Many sessions are about to open at once. */
+  const [confirmOpen, setConfirmOpen] = useState<{ sessions: SessionRecord[]; broadcast: boolean } | null>(null);
   /** Quitting was held: how many connections are open. */
   const [confirmQuit, setConfirmQuit] = useState<number | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
@@ -163,6 +188,19 @@ export function App() {
     setTabMenu(null);
     tabMenuOpener.current?.focus();
   };
+  // Keep the menu inside the window (the last tab sits at the right edge).
+  useLayoutEffect(() => {
+    const menu = tabMenuRef.current;
+    if (!menu) return;
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - r.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(r.top, window.innerHeight - r.height - 8))}px`;
+  }, [tabMenu]);
+  // The tab in use is always in view, however it was chosen.
+  useEffect(() => {
+    if (active !== null)
+      document.getElementById(`tab-${active}`)?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, tabs.length]);
   /** Arrow keys switch tabs (focus follows), Enter goes into the tab, Delete closes, F2 renames, Shift+F10 opens the menu. */
   const tabKey = (e: React.KeyboardEvent<HTMLButtonElement>, t: Tab) => {
     const i = tabs.findIndex((x) => x.key === t.key);
@@ -343,6 +381,13 @@ export function App() {
     [broadcast, connectSaved, setActive],
   );
 
+  /** Opens several sessions (a folder, a selection, `--folder`), asking first when they are many. */
+  const openAll = (list: SessionRecord[], broadcast = false, confirmed = false) => {
+    if (!confirmed && asksBeforeOpening(list.length)) setConfirmOpen({ sessions: list, broadcast });
+    else if (broadcast) openAndBroadcast(list);
+    else list.forEach((s) => openSaved(s));
+  };
+
   /** Opens what the command line asked for (kept current for the startup effect). */
   const launchRef = useRef<(requests: LaunchRequest[], saved: SessionRecord[]) => void>(() => {});
   launchRef.current = (requests, saved) => {
@@ -365,7 +410,7 @@ export function App() {
       } else if (r.kind === "folder") {
         const list = saved.filter((s) => inFolder(s, r.path));
         if (list.length === 0) setNotice(`No sessions in folder "${r.path}".`);
-        list.forEach((s) => connectSaved(s));
+        openAll(list);
         opened += list.length;
       } else {
         const t = parseTypedConnection(r.text);
@@ -375,7 +420,6 @@ export function App() {
         } else setNotice(`Could not read "${r.text}" as a connection.`);
       }
     }
-    // Nothing could be opened: start as usual, with a local terminal.
     // Nothing could be opened: the home screen shows.
   };
   const didOpenInitialTab = useRef(false);
@@ -505,7 +549,7 @@ export function App() {
     openPalette: () => setPaletteOpen(true),
     patchTab,
   });
-  const now = useTabLifecycle({ tabs, setTabs, tabsRef, active, patchTab, closeTab });
+  const now = useTabLifecycle({ tabs, setTabs, tabsRef, active, patchTab, reconnectTab });
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -523,8 +567,9 @@ export function App() {
 
   /** A new tab like `t`: another local shell, or a new connection to the same session. */
   function duplicateTab(t: Tab) {
-    if (t.kind === "local") openLocal(t.shellId ?? undefined);
-    else if (t.kind === "ssh" && t.reconnect) t.reconnect();
+    const kind = duplicateKind(t);
+    if (kind === "shell") openLocal(t.shellId ?? undefined);
+    else if (kind === "session") t.reconnect?.();
   }
 
   /** Opens the tab's terminal in its own window; the tab goes away once it moved. */
@@ -535,11 +580,16 @@ export function App() {
     patchTab(t.key, { command: { seq: performance.now(), action: "move" } });
   }
 
-  function closeOthers(keep: number) {
-    const dirty = tabs.filter((t) => t.key !== keep && t.dirty);
-    for (const t of tabs) if (t.key !== keep && !t.dirty) closeTab(t.key);
+  /** Closes every other tab, asking first when that ends connections; unsaved editors stay. */
+  function closeOthers(keep: number, confirmed = false) {
+    const plan = closeOthersPlan(tabsRef.current, keep, settings.confirmClose);
+    if (plan.connected > 0 && !confirmed) {
+      setConfirmOthers(keep);
+      return;
+    }
+    for (const t of plan.close) closeTab(t.key);
     setActive(keep);
-    if (dirty.length) setNotice(`Kept ${dirty.map((t) => t.title).join(", ")}: unsaved changes.`);
+    if (plan.unsaved.length) setNotice(`Kept ${plan.unsaved.map((t) => t.title).join(", ")}: unsaved changes.`);
   }
 
   const tiled = broadcast?.tiled ?? false;
@@ -562,13 +612,15 @@ export function App() {
     if (recording && !tabs.some((t) => t.key === recording.key)) setRecording(null);
   }, [recording, tabs]);
 
-  /** A session's own font and colors over the settings; the same object while nothing changes. */
-  const lookCache = useRef(new Map<string, Settings>());
+  const sessionById = useMemo(() => new Map(sessions.map((x) => [x.id, x])), [sessions]);
+  /** Looks already merged into these settings, by content: the terminal keeps the same object. */
+  const looks = useMemo(() => new Map<string, Settings>(), [settings]);
+  /** A session's own font and colors over the settings. */
   const settingsFor = (sessionId: string | undefined): Settings => {
-    const look = sessionId ? sessions.find((x) => x.id === sessionId)?.appearance : null;
+    const look = sessionId ? sessionById.get(sessionId)?.appearance : null;
     if (!look) return settings;
-    const key = JSON.stringify([look, settings]);
-    let merged = lookCache.current.get(key);
+    const key = JSON.stringify(look);
+    let merged = looks.get(key);
     if (!merged) {
       merged = {
         ...settings,
@@ -576,8 +628,7 @@ export function App() {
         fontSize: look.fontSize ?? settings.fontSize,
         terminalScheme: look.terminalScheme ?? settings.terminalScheme,
       };
-      if (lookCache.current.size > 50) lookCache.current.clear();
-      lookCache.current.set(key, merged);
+      looks.set(key, merged);
     }
     return merged;
   };
@@ -661,21 +712,59 @@ export function App() {
     connectTyped(t);
     return null;
   };
-  const links = sessionLinks(tabs);
-  const home = (
-    <HomeView
-      sessions={sessions}
-      recent={recent}
-      links={links}
-      onConnect={openSaved}
-      onConnectTyped={connectTypedText}
-      onNewSession={() => setSessionDialog({ mode: "create" })}
-      onLocalTerminal={() => openLocal()}
-      onSerial={() => setSerialOpen(true)}
-      onTools={openTools}
-      onImport={() => setTransferMode("import")}
-    />
-  );
+  // The same map while no light changes, so the lists do not render again.
+  const linksRef = useRef(new Map<string, LinkState>());
+  const newLinks = sessionLinks(tabs);
+  if (!sameLinks(linksRef.current, newLinks)) linksRef.current = newLinks;
+  const links = linksRef.current;
+  /** The session list's handlers: fixed functions, so it renders only when its data changes. */
+  const sidebarHandlers = useHandlers<SidebarHandlers>({
+    onSetFolderIcon: (path, icon) => void setFolderIcon(path, icon).then(refresh, failed),
+    onConnect: openSaved,
+    onOpenAll: (list) => openAll(list),
+    onOpenAndBroadcast: (list) => openAll(list, true),
+    onOpenFiles: openFilesTab,
+    onConnectAs: (s) => {
+      rememberRecent(s.id);
+      setRecent(readRecent());
+      void connectAs(s);
+    },
+    onEdit: (s) => setSessionDialog({ mode: "edit", session: s }),
+    onDelete: setConfirmDelete,
+    onForgetSecret: (s) => forgetSessionSecret(s.id).then(refresh, (e) => setNotice(String(e?.message ?? e))),
+    onNew: (folder) => setSessionDialog({ mode: "create", folder }),
+    onCreateFolder: (path) => createFolder(path).then(refresh),
+    onRenameFolder: (from, to) =>
+      renameFolder(from, to).then(refresh, (e) => {
+        failed(e);
+        throw e;
+      }),
+    onDeleteFolder: (path) => deleteFolder(path).then(refresh, failed),
+    onMoveSession: (s, folder) => moveSession(s.id, folder).then(refresh, failed),
+    onImport: () => setImporting(true),
+    onToggleFavorite: (s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e))),
+    onReorder: (folder, ids) => void reorderSessions(folder, ids).then(refresh, failed),
+    onExportFolder: (path) => {
+      setExportFolder(path);
+      setTransferMode("export");
+    },
+    onBulkEdit: (list) => list.length > 0 && setBulkEdit(list),
+    onBulkDelete: (list) => list.length > 0 && setBulkDelete(list),
+    onDuplicate: (s) => {
+      const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, shared: _s, position: _p, ...input } = s;
+      createSession({ ...input, name: copyName(s.name, sessions.map((x) => x.name)) }).then(refresh, (e) => setNotice(String(e?.message ?? e)));
+    },
+  });
+  const homeHandlers = useHandlers<HomeHandlers>({
+    onConnect: openSaved,
+    onConnectTyped: connectTypedText,
+    onNewSession: () => setSessionDialog({ mode: "create" }),
+    onLocalTerminal: () => openLocal(),
+    onSerial: () => setSerialOpen(true),
+    onTools: openTools,
+    onImport: () => setTransferMode("import"),
+  });
+  const home = <HomeView sessions={sessions} recent={recent} links={links} {...homeHandlers} />;
 
   return (
     <div className="app">
@@ -695,51 +784,17 @@ export function App() {
         onSettings={() => setSettingsOpen(true)}
         onAbout={() => setAboutOpen(true)}
       />
-      <Sidebar
-        sessions={sessions}
-        folders={folders}
-        folderIcons={folderIcons}
-        onSetFolderIcon={(path, icon) => void setFolderIcon(path, icon).then(refresh, failed)}
-        onConnect={openSaved}
-        links={links}
-        onOpenAndBroadcast={openAndBroadcast}
-        onOpenFiles={openFilesTab}
-        onConnectAs={(s) => {
-          rememberRecent(s.id);
-          setRecent(readRecent());
-          void connectAs(s);
-        }}
-        onEdit={(s) => setSessionDialog({ mode: "edit", session: s })}
-        onDelete={setConfirmDelete}
-        onForgetSecret={(s) =>
-          forgetSessionSecret(s.id).then(refresh, (e) => setNotice(String(e?.message ?? e)))
-        }
-        onNew={(folder) => setSessionDialog({ mode: "create", folder })}
-        onCreateFolder={(path) => createFolder(path).then(refresh)}
-        onRenameFolder={(from, to) =>
-          renameFolder(from, to).then(refresh, (e) => {
-            failed(e);
-            throw e;
-          })
-        }
-        onDeleteFolder={(path) => deleteFolder(path).then(refresh, failed)}
-        onMoveSession={(s, folder) => moveSession(s.id, folder).then(refresh, failed)}
-        onImport={() => setImporting(true)}
-        onToggleFavorite={(s) => setFavorite(s.id, !s.favorite).then(refresh, (e) => setNotice(String(e?.message ?? e)))}
-        onReorder={(folder, ids) => void reorderSessions(folder, ids).then(refresh, failed)}
-        onExportFolder={(path) => {
-          setExportFolder(path);
-          setTransferMode("export");
-        }}
-        onBulkEdit={(list) => list.length > 0 && setBulkEdit(list)}
-        onBulkDelete={(list) => list.length > 0 && setBulkDelete(list)}
-        onDuplicate={(s) => {
-          const { id: _id, hasSavedSecret: _h, favorite: _f, updatedAt: _u, ...input } = s;
-          createSession({ ...input, name: `${s.name} (copy)` }).then(refresh, (e) => setNotice(String(e?.message ?? e)));
-        }}
-      />
+      <Sidebar sessions={sessions} folders={folders} folderIcons={folderIcons} links={links} {...sidebarHandlers} />
       <main className="workspace">
-        <div className="tabbar" role="tablist" aria-label="Open tabs">
+        <div
+          className="tabbar"
+          role="tablist"
+          aria-label="Open tabs"
+          // A plain mouse wheel scrolls the tabs sideways.
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+          }}
+        >
           {tabs.map((t) => (
             <div
               key={t.key}
@@ -747,6 +802,7 @@ export function App() {
               role="presentation"
               onContextMenu={(e) => {
                 e.preventDefault();
+                tabMenuOpener.current = document.getElementById(`tab-${t.key}`);
                 setTabMenu({ key: t.key, x: e.clientX, y: e.clientY });
               }}
             >
@@ -785,7 +841,7 @@ export function App() {
                 >
                   {(() => {
                     const state = linkState(t);
-                    const session = t.sessionId ? sessions.find((x) => x.id === t.sessionId) : undefined;
+                    const session = t.sessionId ? sessionById.get(t.sessionId) : undefined;
                     return (
                       <>
                         {state ? <LinkLight state={state} /> : <TabGlyph kind={t.kind} />}
@@ -813,7 +869,6 @@ export function App() {
           ))}
           {tabMenu && tabs.find((t) => t.key === tabMenu.key) && (() => {
             const t = tabs.find((x) => x.key === tabMenu.key) as Tab;
-            const canDuplicate = t.kind === "local" || (t.kind === "ssh" && !!t.reconnect);
             const act = (f: () => void) => () => {
               closeTabMenu();
               f();
@@ -831,11 +886,7 @@ export function App() {
                     type="button"
                     role="menuitem"
                     title="Close this connection and open it again"
-                    onClick={act(() => {
-                      const again = t.reconnect;
-                      closeTab(t.key);
-                      again?.();
-                    })}
+                    onClick={act(() => reconnectTab(t, true))}
                   >
                     Reconnect
                   </button>
@@ -843,7 +894,7 @@ export function App() {
                 <button type="button" role="menuitem" onClick={act(() => setRenaming(t.key))}>
                   Rename…
                 </button>
-                {canDuplicate && (
+                {duplicateKind(t) && (
                   <button type="button" role="menuitem" onClick={act(() => duplicateTab(t))}>
                     Duplicate
                   </button>
@@ -927,7 +978,7 @@ export function App() {
                     dropped: t.key === active ? dropped : null,
                     fileHover: t.key === active && fileHover,
                     onDroppedHandled: () => setDropped(null),
-                    onClose: () => closeTab(t.key),
+                    onClose: () => requestClose(t.key),
                     onEdit: (dir, name) => t.terminalId !== undefined && openEditor(t.terminalId, dir, name),
                     onCompare: (a, b) => t.terminalId !== undefined && openDiff(t.terminalId, a, b),
                     sudo: t.noShell ? undefined : { askPassword: () => askSudoPassword(t.title) },
@@ -937,13 +988,13 @@ export function App() {
                 <RdpViewer
                   sessionId={t.sessionId}
                   name={t.title}
-                  keyboard={sessions.find((x) => x.id === t.sessionId)?.protocol === "vnc" ? "keysym" : "scancode"}
+                  keyboard={sessionById.get(t.sessionId)?.protocol === "vnc" ? "keysym" : "scancode"}
                   askPassword={(retry) =>
                     askPassword({
                       target: t.title,
                       kind: "password",
                       canSave,
-                      retry: retry ?? (sessions.find((x) => x.id === t.sessionId)?.hasSavedSecret ? "savedRejected" : null),
+                      retry: retry ?? (t.sessionId && sessionById.get(t.sessionId)?.hasSavedSecret ? "savedRejected" : null),
                     })
                   }
                   onPasswordSaved={(error) => {
@@ -959,7 +1010,7 @@ export function App() {
                   onClose={() => closeTab(t.key)}
                   onReopen={() => {
                     // Replacing `desktop` closes the previous client (see the effect above).
-                    const s = sessions.find((x) => x.id === t.sessionId);
+                    const s = t.sessionId ? sessionById.get(t.sessionId) : undefined;
                     if (s) void runDesktop(t.key, s);
                     else patchTab(t.key, { desktopError: "The saved session no longer exists." });
                   }}
@@ -988,10 +1039,7 @@ export function App() {
                   }
                 }}
                 onTogglePanel={(panel) => patchTab(t.key, togglePanel(t, panel))}
-                onReconnect={() => {
-                  closeTab(t.key);
-                  t.reconnect?.();
-                }}
+                onReconnect={() => reconnectTab(t, true)}
               />
               <div className="pane-body">
                 <div className={`pane-terminals ${t.direction}`}>
@@ -1035,14 +1083,13 @@ export function App() {
                       onActivity={() => patchTab(t.key, { activity: true })}
                       onMoved={() => closeTab(t.key)}
                       onFolder={(host, path) =>
-                        setTabs((all) =>
-                          all.map((x) =>
-                            // Another host: a nested ssh, whose paths mean nothing here.
-                            x.key === t.key && (!x.shellFolder || x.shellFolder.host === host)
-                              ? { ...x, shellFolder: { host, path } }
-                              : x,
-                          ),
-                        )
+                        setTabs((all) => {
+                          // Reported with every prompt, mostly unchanged.
+                          const was = all.find((x) => x.key === t.key)?.shellFolder;
+                          // Another host: a nested ssh, whose paths mean nothing here.
+                          if (was && (was.host !== host || was.path === path)) return all;
+                          return patched(all, t.key, { shellFolder: { host, path } });
+                        })
                       }
                     />
                   </div>
@@ -1311,7 +1358,7 @@ export function App() {
                 label: s.name,
                 detail: `${targetLabel(s)}${s.folder ? ` · ${s.folder}` : ""}${(s.tags ?? []).map((x) => ` #${x}`).join("")}`,
                 group: "Sessions",
-                run: () => connectSaved(s),
+                run: () => openSaved(s),
               }),
             ),
             ...(
@@ -1386,7 +1433,7 @@ export function App() {
               <button type="button" onClick={() => setConfirmQuit(null)}>
                 Keep open
               </button>
-              <button type="button" className="danger" autoFocus onClick={() => void quitApp()}>
+              <button type="button" className="danger" onClick={() => void quitApp()}>
                 Quit
               </button>
             </>
@@ -1397,6 +1444,61 @@ export function App() {
             {confirmQuit === 1 ? "it" : "them"}.
           </p>
           <p className="hint">You can turn this question off in Settings → Terminal.</p>
+        </Dialog>
+      )}
+      {confirmOthers !== null && (
+        <Dialog
+          title="Close the other tabs?"
+          onCancel={() => setConfirmOthers(null)}
+          actions={
+            <>
+              <button type="button" onClick={() => setConfirmOthers(null)}>
+                Keep open
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  setConfirmOthers(null);
+                  closeOthers(confirmOthers, true);
+                }}
+              >
+                Close others
+              </button>
+            </>
+          }
+        >
+          <p>{othersText(closeOthersPlan(tabs, confirmOthers, true).connected)}</p>
+          <p className="hint">You can turn this question off in Settings → Terminal.</p>
+        </Dialog>
+      )}
+      {confirmOpen && (
+        <Dialog
+          title={`Open ${confirmOpen.sessions.length} sessions?`}
+          tone="warning"
+          onCancel={() => setConfirmOpen(null)}
+          actions={
+            <>
+              <button type="button" onClick={() => setConfirmOpen(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  setConfirmOpen(null);
+                  openAll(confirmOpen.sessions, confirmOpen.broadcast, true);
+                }}
+              >
+                Open {confirmOpen.sessions.length}
+              </button>
+            </>
+          }
+        >
+          <p>
+            Each session opens in its own tab and logs in to its server at once. Sessions without a saved password ask
+            for it one after another.
+          </p>
         </Dialog>
       )}
       {confirmClose && (
@@ -1411,7 +1513,6 @@ export function App() {
               <button
                 type="button"
                 className="danger"
-                autoFocus
                 onClick={() => {
                   closeTab(confirmClose.key);
                   setConfirmClose(null);

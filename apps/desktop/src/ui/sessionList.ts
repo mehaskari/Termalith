@@ -174,6 +174,12 @@ export function compareSessions(
   return BY_NAME.compare(a.name, b.name);
 }
 
+/** Whether the sessions right in `folder` ("" = top level) were sorted by hand. */
+export function sortedByHand(sessions: SessionRecord[], folder: string): boolean {
+  const path = normalizeFolder(folder).toLowerCase();
+  return sessions.some((s) => (s.position ?? null) !== null && normalizeFolder(s.folder).toLowerCase() === path);
+}
+
 /**
  * The order of a folder's sessions after dropping `moved` before or after
  * `target` (ids). `siblings` are the target folder's sessions in their
@@ -213,6 +219,16 @@ export function buildTree(sessions: SessionRecord[], stored: string[] = []): Fol
   };
   sort(root);
   return root;
+}
+
+/** The name of a copy: "web (copy)", then "web (copy 2)", … skipping names in use. */
+export function copyName(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((n) => n.toLowerCase()));
+  const base = name.replace(/ \(copy(?: \d+)?\)$/, "");
+  for (let n = 1; ; n++) {
+    const copy = n === 1 ? `${base} (copy)` : `${base} (copy ${n})`;
+    if (!used.has(copy.toLowerCase())) return copy;
+  }
 }
 
 /** Every session in a folder and its subfolders. */

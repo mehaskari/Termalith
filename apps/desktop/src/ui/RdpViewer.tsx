@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type EmbeddedInput,
   closeEmbedded,
   embeddedAck,
   embeddedClipboard,
@@ -11,6 +10,7 @@ import {
 } from "../terminal/api";
 import { cssCursor } from "./rdpCursor";
 import { desktopSize } from "./rdpSize";
+import { RemoteInput, WheelNotches } from "./remoteInput";
 import { scancode } from "./scancodes";
 
 interface Props {
@@ -30,19 +30,18 @@ type Status =
   | { kind: "connected"; width: number; height: number }
   | { kind: "closed"; message: string | null };
 
-/** Wheel units the server expects per notch (Windows' WHEEL_DELTA). */
-const WHEEL_NOTCH = 120;
-
 /**
  * Embedded RDP (experimental, ADR-030): frames are drawn into a canvas that
  * scales to the tab; keyboard (scan codes, so the remote layout applies)
- * and mouse go back to the server, batched per animation frame.
+ * and mouse go back to the server in order (RemoteInput).
  */
 export function RdpViewer({ sessionId, name, askPassword, onPasswordSaved, onClose, keyboard = "scancode" }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const idRef = useRef<number | null>(null);
-  const queue = useRef<EmbeddedInput[]>([]);
-  const flushPending = useRef(false);
+  const [input] = useState(
+    () => new RemoteInput((events) => (idRef.current === null ? null : embeddedInput(idRef.current, events))),
+  );
+  const [wheel] = useState(() => new WheelNotches());
   const [status, setStatus] = useState<Status>({ kind: "connecting" });
   const [attempt, setAttempt] = useState(0);
   const [resizeError, setResizeError] = useState<string | null>(null);
@@ -206,18 +205,6 @@ export function RdpViewer({ sessionId, name, askPassword, onPasswordSaved, onClo
     if (status.kind === "connected") canvasRef.current?.focus();
   }, [status.kind]);
 
-  const send = (e: EmbeddedInput) => {
-    queue.current.push(e);
-    if (flushPending.current) return;
-    flushPending.current = true;
-    requestAnimationFrame(() => {
-      flushPending.current = false;
-      const id = idRef.current;
-      const batch = queue.current.splice(0, 256);
-      if (id !== null && batch.length) void embeddedInput(id, batch).catch(() => {});
-    });
-  };
-
   /** Pointer position in remote desktop pixels. */
   const remote = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const c = e.currentTarget;
@@ -235,14 +222,14 @@ export function RdpViewer({ sessionId, name, askPassword, onPasswordSaved, onClo
     if (keyboard === "keysym" && [...e.key].length === 1 && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
-      send({ kind: "text", ch: e.key, down });
+      input.push({ kind: "text", ch: e.key, down });
       return;
     }
     const code = scancode(e.code);
     if (code === null) return;
     e.preventDefault();
     e.stopPropagation();
-    send({ kind: "key", scancode: code, down });
+    input.push({ kind: "key", scancode: code, down });
   };
 
   const connected = status.kind === "connected";
@@ -273,7 +260,7 @@ export function RdpViewer({ sessionId, name, askPassword, onPasswordSaved, onClo
                   [0x38, false],
                   [0x1d, false],
                 ] as const)
-                  send({ kind: "key", scancode: code, down });
+                  input.push({ kind: "key", scancode: code, down });
               }}
             >
               Ctrl+Alt+Del
@@ -293,25 +280,22 @@ export function RdpViewer({ sessionId, name, askPassword, onPasswordSaved, onClo
           hidden={!connected}
           onKeyDown={(e) => key(e, true)}
           onKeyUp={(e) => key(e, false)}
-          onBlur={() => send({ kind: "releaseAll" })}
+          onBlur={() => input.push({ kind: "releaseAll" })}
           onFocus={offerClipboard}
-          onPointerMove={(e) => send({ kind: "move", ...remote(e) })}
+          onPointerMove={(e) => input.push({ kind: "move", ...remote(e) })}
           onPointerDown={(e) => {
             e.currentTarget.focus();
             // Drags (resizing a window by its edge, selecting) keep going
             // when the pointer leaves the tab.
             e.currentTarget.setPointerCapture(e.pointerId);
-            send({ kind: "move", ...remote(e) });
-            send({ kind: "button", button: e.button, down: true });
+            input.push({ kind: "move", ...remote(e) });
+            input.push({ kind: "button", button: e.button, down: true });
           }}
-          onPointerUp={(e) => send({ kind: "button", button: e.button, down: false })}
+          onPointerUp={(e) => input.push({ kind: "button", button: e.button, down: false })}
           onContextMenu={(e) => e.preventDefault()}
           onWheel={(e) => {
-            const vertical = Math.abs(e.deltaY) >= Math.abs(e.deltaX);
-            const delta = vertical ? e.deltaY : e.deltaX;
-            if (delta === 0) return;
-            // Up/left is positive in RDP.
-            send({ kind: "wheel", vertical, units: delta < 0 ? WHEEL_NOTCH : -WHEEL_NOTCH });
+            const notch = wheel.add(e);
+            if (notch) input.push(notch);
           }}
         />
         {status.kind === "connecting" && <p className="rdp-status">Connecting to {name}…</p>}

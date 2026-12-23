@@ -1,11 +1,14 @@
 //! Application settings and portable session export/import.
 
+use std::collections::{HashMap, HashSet};
+
 use credential_store::CredentialRef;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::sessions::{AuthMethod, SessionInput, SessionProtocol, SessionStore};
+use crate::sessions::{AuthMethod, SessionId, SessionInput, SessionProtocol, SessionStore};
+use crate::ssh_config::link_jump;
 use crate::{AppError, ImportReport};
 
 #[cfg_attr(
@@ -564,54 +567,62 @@ pub fn import_sessions(store: &SessionStore, json: &str) -> Result<ImportReport,
         let folder = folder.unwrap_or("").trim_matches('/').to_lowercase();
         (folder, name.to_lowercase())
     };
-    let mut taken: std::collections::HashSet<_> = store
-        .list()?
-        .iter()
-        .map(|s| place(s.input.folder.as_deref(), &s.input.name))
-        .collect();
-    let mut report = ImportReport::default();
-    let mut created = Vec::new();
-    for s in &file.sessions {
-        if no_key(s) {
-            report.skipped.push(format!("{} (no access key)", s.name));
-            continue;
-        }
-        if !taken.insert(place(s.folder.as_deref(), &s.name)) {
-            report.skipped.push(s.name.clone());
-            continue;
-        }
-        let rec = store.create(&to_input(s))?;
-        if s.favorite {
-            store.set_favorite(&rec.id, true)?;
-        }
-        report.created.push(s.name.clone());
-        created.push((rec, s));
-    }
-    let all = store.list()?;
-    for (rec, s) in created {
-        let Some(jump) = &s.jump_via else { continue };
-        // Jump hosts are named without their folder: one in the session's
-        // own folder is the likeliest.
-        let named = |x: &&crate::SessionRecord| {
-            x.id != rec.id && x.input.name.to_lowercase() == jump.to_lowercase()
-        };
-        let found = all
+    // One transaction: all of the file or nothing, and one write to disk.
+    store.transaction(|conn| {
+        let mut taken: HashSet<_> = SessionStore::list_on(conn)?
             .iter()
-            .filter(named)
-            .find(|x| x.input.folder == rec.input.folder)
-            .or_else(|| all.iter().find(named));
-        match found {
-            Some(j) => {
-                let mut input = rec.input.clone();
-                input.jump_via = Some(j.id.clone());
-                store.update(&rec.id, &input)?;
+            .map(|s| place(s.input.folder.as_deref(), &s.input.name))
+            .collect();
+        let mut report = ImportReport::default();
+        let mut created = Vec::new();
+        for s in &file.sessions {
+            if no_key(s) {
+                report.skipped.push(format!("{} (no access key)", s.name));
+                continue;
             }
-            _ => report
-                .unresolved_jumps
-                .push(format!("{} -> {jump}", s.name)),
+            if !taken.insert(place(s.folder.as_deref(), &s.name)) {
+                report.skipped.push(s.name.clone());
+                continue;
+            }
+            let id = SessionStore::create_on(conn, &to_input(s))?;
+            if s.favorite {
+                SessionStore::set_favorite_on(conn, &id, true)?;
+            }
+            report.created.push(s.name.clone());
+            created.push((id, s));
         }
-    }
-    Ok(report)
+        if created.iter().any(|(_, s)| s.jump_via.is_some()) {
+            // Name -> (folder, id), in list order.
+            let mut by_name: HashMap<String, Vec<(Option<String>, SessionId)>> = HashMap::new();
+            for s in SessionStore::list_on(conn)? {
+                by_name
+                    .entry(s.input.name.to_lowercase())
+                    .or_default()
+                    .push((s.input.folder, s.id));
+            }
+            for (id, s) in created {
+                let Some(jump) = &s.jump_via else { continue };
+                // Jump hosts are named without their folder: one in the
+                // session's own folder is the likeliest.
+                let named = by_name
+                    .get(&jump.to_lowercase())
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let mut others = named.iter().filter(|(_, x)| *x != id);
+                let found = others
+                    .clone()
+                    .find(|(folder, _)| *folder == s.folder)
+                    .or_else(|| others.next())
+                    .map(|(_, x)| x);
+                if !link_jump(conn, &id, found)? {
+                    report
+                        .unresolved_jumps
+                        .push(format!("{} -> {jump}", s.name));
+                }
+            }
+        }
+        Ok(report)
+    })
 }
 
 fn to_input(s: &ExportedSession) -> SessionInput {

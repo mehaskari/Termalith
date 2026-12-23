@@ -38,9 +38,13 @@ rail on the left (**Local**, **Serial**) or the Home screen.
   port, folder or credential, or adds tags, all at once (only ticked fields
   change). Right-click a selected session (or **More**) for *Connect all*,
   *Open all and type into them at once*, *Delete N sessions…* and *Clear
-  selection*; <kbd>Esc</kbd> in the list clears it too. Sessions from a
+  selection*; <kbd>Esc</kbd> in the list clears it too. Termalith asks
+  before it opens more than 10 sessions at once. Sessions from a
   [shared file](#shared-session-files-team) are read-only, so edit and
   delete leave them out.
+
+    ![Editing three sessions at once](../assets/screenshots/bulk-edit.png){ width="440" }
+
 - **User name optional for SSH:** leave *Username* empty and Termalith
   asks *Log in to … as:* each time you connect. Tick **Save as this
   session's user name** to keep the name you type.
@@ -66,6 +70,8 @@ rail on the left (**Local**, **Serial**) or the Home screen.
 When many devices share one login (switches, routers, a team account), save
 it once as a **credential** and let the sessions use it: when the password
 changes, you change it in one place.
+
+![The Credentials dialog](../assets/screenshots/credentials.png){ width="440" }
 
 - In a session's editor, **Credential** lists your credentials; **Manage…**
   opens the list, where **New credential…** asks for a name, a user name
@@ -135,7 +141,8 @@ Sessions are sorted by name until you place them yourself: drag a session
 onto another one to put it just above or below it (a line shows where).
 That folder then keeps your order, and sessions you add later come after
 the placed ones, by name. **Sort by name** in the folder's menu goes back
-to alphabetical order. Dragging is off while the search box has text, and
+to alphabetical order; for sessions outside folders, right-click the empty
+part of the list and choose **Sort top level by name**. Dragging is off while the search box has text, and
 the order is not part of session exports.
 
 ## Icons
@@ -179,8 +186,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   be read keeps the last list and Settings shows why.
 - Export files never contain passwords. A password you save for a shared
   session stays on your computer and is kept when the file is read again. If
-  the file changes the session's address, port, protocol or kind of login,
-  Termalith asks for the password again. Favorites are always kept.
+  the file changes the session's address, port, protocol, kind of login or
+  jump host, Termalith asks for the password again. Favorites are always kept.
 - Only `https://` addresses are accepted, so the list cannot be changed on
   the way; up to 10 files or addresses. **Remove** drops the source, its
   sessions and their saved passwords.

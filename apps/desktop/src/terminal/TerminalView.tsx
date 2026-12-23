@@ -26,6 +26,8 @@ import {
   writeTerminal,
 } from "./api";
 import { AckBatcher, InputQueue } from "./flow";
+import { type GpuUser, gpuPool } from "./gpuPool";
+import { type WebLink, followLink, webLink } from "./links";
 import { connectFailureLines, describeError, describeExit } from "./messages";
 import { pasteWarnings, revealHidden } from "./pasteCheck";
 import { Dialog } from "../ui/Dialog";
@@ -68,13 +70,52 @@ interface Props {
   onMoved?: () => void;
 }
 
-/** The terminal's scrollback and screen as plain text, trailing blank lines dropped. */
+/**
+ * The terminal's scrollback and screen as plain text, trailing blank lines
+ * dropped. A long line that only wrapped at the terminal's width stays one.
+ */
 export function bufferLines(term: Pick<Terminal, "buffer">): string[] {
   const buf = term.buffer.active;
   const lines: string[] = [];
-  for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  for (let i = 0; i < buf.length; i++) {
+    const line = buf.getLine(i);
+    // Spaces at the end of a row belong to the line when it goes on below.
+    const text = line?.translateToString(!buf.getLine(i + 1)?.isWrapped) ?? "";
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
   while (lines.length && lines[lines.length - 1] === "") lines.pop();
   return lines;
+}
+
+/** Draws `term` with WebGL while the pool allows it, else with xterm's DOM renderer. */
+function gpuUser(term: Terminal): GpuUser {
+  let webgl: WebglAddon | null = null;
+  let canvases: HTMLCanvasElement[] = [];
+  const user: GpuUser = {
+    attach: () => {
+      const addon = new WebglAddon();
+      const before = new Set(term.element?.querySelectorAll("canvas"));
+      try {
+        addon.onContextLoss(() => gpuPool.remove(user));
+        term.loadAddon(addon);
+      } catch {
+        addon.dispose();
+        return false;
+      }
+      webgl = addon;
+      canvases = [...(term.element?.querySelectorAll("canvas") ?? [])].filter((c) => !before.has(c));
+      return true;
+    },
+    detach: () => {
+      webgl?.dispose();
+      webgl = null;
+      // Freed now, not at some later garbage collection.
+      for (const c of canvases) c.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      canvases = [];
+    },
+  };
+  return user;
 }
 
 export function TerminalView({
@@ -98,10 +139,13 @@ export function TerminalView({
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
+  /** The link under the pointer; `top` keeps the hint off a link at the bottom. */
+  const [linkHint, setLinkHint] = useState<(WebLink & { top: boolean }) | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const highlighterRef = useRef<OutputHighlighter | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
+  /** Fits the terminal to its box, if it is on screen. */
+  const refitRef = useRef(() => {});
   // `open` must not re-run the effect; keep the first one.
   const openRef = useRef(open);
   const initial = useRef({ settings, theme });
@@ -113,7 +157,7 @@ export function TerminalView({
   const shown = useRef({ active, reported: false });
   shown.current.active = active;
   if (active) shown.current.reported = false;
-  // Pastes that need a look first (Settings → warn before risky pastes).
+  // Pastes that need a look first (“Warn before risky pastes”).
   const [pendingPaste, setPendingPaste] = useState<{ text: string; reasons: string[] } | null>(null);
   const warnPaste = useRef(settings.pasteWarning);
   warnPaste.current = settings.pasteWarning;
@@ -131,6 +175,16 @@ export function TerminalView({
     if (!host) return;
 
     const s = initial.current.settings;
+    // Links open only with Cmd/Ctrl+click, and pointing at one shows where it
+    // leads (output is untrusted; the backend accepts http(s) only).
+    const activate = (event: MouseEvent, uri: string) =>
+      followLink(event, uri, (href) => void openWebLink(href).catch(() => {}));
+    const hover = (event: MouseEvent, uri: string) => {
+      const link = webLink(uri);
+      const box = host.getBoundingClientRect();
+      setLinkHint(link && { ...link, top: event.clientY > box.bottom - 60 });
+    };
+    const leave = () => setLinkHint(null);
     const term = new Terminal({
       cursorBlink: s.cursorBlink,
       cursorStyle: s.cursorStyle,
@@ -141,18 +195,15 @@ export function TerminalView({
       theme: terminalTheme(initial.current.settings.terminalScheme, initial.current.theme),
       // Needed by the search addon's match decorations.
       allowProposedApi: true,
+      // OSC 8 links: their text can say anything, so xterm's own handler
+      // (a plain click asks, then opens) is not used.
+      linkHandler: { activate, hover, leave },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     const search = new SearchAddon();
     term.loadAddon(search);
-    // Links in terminal output open only with Cmd/Ctrl+click (output is untrusted;
-    // the backend accepts http(s) only).
-    term.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        if (event.metaKey || event.ctrlKey) void openWebLink(uri).catch(() => {});
-      }),
-    );
+    term.loadAddon(new WebLinksAddon(activate, { hover, leave }));
     searchRef.current = search;
     term.parser.registerOscHandler(7, (data) => {
       const folder = parseOsc7(data);
@@ -160,20 +211,23 @@ export function TerminalView({
       return true;
     });
     term.open(host);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch {
-      // Falls back to xterm's DOM renderer.
-    }
-    fit.fit();
+    const gpu = gpuUser(term);
+    // Hidden tabs have zero size; fitting them would shrink the PTY.
+    const refit = () => {
+      if (host.offsetWidth === 0 || host.offsetHeight === 0) {
+        gpuPool.hide(gpu);
+        return;
+      }
+      gpuPool.show(gpu);
+      fit.fit();
+    };
+    refitRef.current = refit;
+    refit();
     const highlighter = new OutputHighlighter(term);
     highlighter.setWords({ bad: s.highlightBad, warn: s.highlightWarn, good: s.highlightGood });
     highlighter.setEnabled(s.highlightOutput);
     highlighterRef.current = highlighter;
     termRef.current = term;
-    fitRef.current = fit;
 
     let id: TerminalId | null = null;
     let disposed = false;
@@ -265,10 +319,7 @@ export function TerminalView({
       pasteRef.current(text);
     };
     host.addEventListener("paste", onPaste, true);
-    // Hidden tabs have zero size; fitting them would shrink the PTY.
-    const observer = new ResizeObserver(() => {
-      if (host.offsetWidth > 0 && host.offsetHeight > 0) fit.fit();
-    });
+    const observer = new ResizeObserver(refit);
     observer.observe(host);
 
     return () => {
@@ -281,9 +332,10 @@ export function TerminalView({
       onResize.dispose();
       if (id !== null && !terminalRef.current.moved) void closeTerminal(id).catch(() => {});
       highlighter.dispose();
+      refitRef.current = () => {};
+      gpuPool.remove(gpu);
       term.dispose();
       termRef.current = null;
-      fitRef.current = null;
       searchRef.current = null;
     };
   }, []);
@@ -393,7 +445,7 @@ export function TerminalView({
     term.options.scrollback = settings.scrollback;
     highlighterRef.current?.setWords({ bad: settings.highlightBad, warn: settings.highlightWarn, good: settings.highlightGood });
     highlighterRef.current?.setEnabled(settings.highlightOutput);
-    fitRef.current?.fit();
+    refitRef.current();
   }, [settings, theme]);
 
   // Optional MobaXterm-style clipboard: copy on select, paste on right-click.
@@ -430,9 +482,14 @@ export function TerminalView({
   }, [settings.rightClickPaste]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setLinkHint(null);
+      // Gives its place in the GPU pool up before the next tab asks for one.
+      refitRef.current();
+      return;
+    }
     const frame = requestAnimationFrame(() => {
-      fitRef.current?.fit();
+      refitRef.current();
       // Someone moving through the tab bar with the keyboard keeps focus there.
       if (!document.activeElement?.closest('[role="tablist"]')) termRef.current?.focus();
     });
@@ -442,6 +499,13 @@ export function TerminalView({
   return (
     <div className="terminal-wrap">
       <div ref={hostRef} className="terminal-host" />
+      {linkHint && (
+        <div className={`link-hint ${linkHint.top ? "top" : ""}`} aria-hidden="true">
+          <strong>{linkHint.host}</strong>
+          <span className="link-hint-url">{linkHint.href}</span>
+          <span className="link-hint-keys">{isMacPlatform() ? "⌘" : "Ctrl"}+click to open</span>
+        </div>
+      )}
       {menu && (
         <div
           ref={menuRef}
@@ -529,7 +593,7 @@ export function TerminalView({
             ))}
           </ul>
           <pre className="paste-preview">{revealHidden(pendingPaste.text)}</pre>
-          <p className="hint">Settings → “Warn before pasting several lines or risky text” turns this off.</p>
+          <p className="hint">Settings → Terminal → “Warn before risky pastes” turns this off.</p>
         </Dialog>
       )}
       {findOpen && (

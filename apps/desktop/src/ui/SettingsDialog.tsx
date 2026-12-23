@@ -24,6 +24,7 @@ import {
   unixToolsStatus,
 } from "../terminal/api";
 import { Dialog } from "./Dialog";
+import { radioKeyDown } from "./menuKeys";
 import { MasterPasswordSettings } from "./MasterPassword";
 import { SharedSessionsSettings } from "./SharedSessions";
 import { isMacPlatform, keyCaps, shortcutHelp } from "./shortcuts";
@@ -230,13 +231,14 @@ function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div className="segmented" role="radiogroup" aria-label={label} id={`set-${id}`}>
+    <div className="segmented" role="radiogroup" aria-label={label} id={`set-${id}`} onKeyDown={radioKeyDown}>
       {options.map(([v, text]) => (
         <button
           key={v}
           type="button"
           role="radio"
           aria-checked={value === v}
+          tabIndex={value === v ? 0 : -1}
           className={value === v ? "on" : undefined}
           onClick={() => onChange(v)}
         >
@@ -267,7 +269,7 @@ function WordListInput({ id, words, onChange }: { id: string; words: string[]; o
     <input
       id={`set-${id}`}
       value={text}
-      placeholder="Comma-separated, e.g. err-disabled, down"
+      placeholder="e.g. err-disabled, down"
       spellCheck={false}
       autoCapitalize="off"
       onChange={(e) => {
@@ -436,7 +438,7 @@ export function SettingsDialog({
                   onChange={(theme) => set({ theme })}
                 />
               </Row>
-              <Row id="scheme" label="Terminal colors" hint="A session can choose its own in its Appearance section.">
+              <Row id="scheme" label="Terminal colors" hint="A session can choose its own under Look: icon, colors and font.">
                 <select id="set-scheme" value={s.terminalScheme} onChange={(e) => set({ terminalScheme: e.target.value })}>
                   {TERMINAL_SCHEMES.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -452,7 +454,7 @@ export function SettingsDialog({
                   id="set-font"
                   list="settings-fonts"
                   value={s.fontFamily}
-                  placeholder="Default (Menlo / Consolas / DejaVu Sans Mono)"
+                  placeholder="System default"
                   spellCheck={false}
                   onChange={(e) => set({ fontFamily: e.target.value })}
                 />
@@ -620,7 +622,7 @@ export function SettingsDialog({
                   </span>
                 </Row>
               ))}
-              <p className="settings-note">Up to 50 words per color. Words match whole, also next to a hyphen.</p>
+              <p className="settings-note">Up to 50 words per color, separated by commas. Words match whole, also next to a hyphen.</p>
             </Card>
             <TerminalPreview s={s} />
           </>

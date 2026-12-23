@@ -14,6 +14,10 @@
   --accent: #5aa2ff;
   --accent-ink: #08172b;
   --accent-soft: rgb(90 162 255 / 0.14);
+  /* Accent and danger as small text, and text on a danger background. */
+  --accent-text: #5aa2ff;
+  --danger-text: #f58a83;
+  --danger-ink: #08172b;
   --danger: #f2645a;
   --warning: #f2b544;
   --radius: 7px;
@@ -67,7 +71,9 @@ button:hover {
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -103,7 +109,7 @@ button.icon.danger:hover {
 button.link {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 0;
   text-decoration: underline;
 }
@@ -121,6 +127,11 @@ select {
 input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+input:disabled,
+select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 
 .app {
   display: grid;
@@ -133,6 +144,11 @@ input[aria-invalid="true"] {
 .ic {
   flex: none;
   display: block;
+}
+/* Icons keep their size when a button's text is long. */
+button > svg {
+  flex: none;
+  vertical-align: -2px;
 }
 :where(button:has(> .ic)) {
   display: inline-flex;
@@ -316,7 +332,10 @@ button.ghost[aria-expanded="true"] {
 .session-extra {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   margin-left: 6px;
-  opacity: 0.8;
+}
+.session-item:hover .session-target,
+.session-item.selected .session-target {
+  color: color-mix(in srgb, var(--muted) 75%, var(--text));
 }
 .row-actions {
   display: none;
@@ -531,6 +550,8 @@ button.icon.starred .ic {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Clip, not hidden: focusing a cut-off control must not scroll the app. */
+  overflow: clip;
 }
 .tabbar {
   display: flex;
@@ -539,7 +560,7 @@ button.icon.starred .ic {
   padding: 6px 6px 0;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
+  overflow: auto hidden;
   flex: none;
 }
 .tab {
@@ -836,9 +857,16 @@ button.icon.starred .ic {
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 18px 20px 16px;
+  padding: 0;
   width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
   box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+}
+/* Title and buttons stay in view; long content scrolls between them. */
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 .dialog::backdrop {
   background: rgb(5 7 10 / 0.6);
@@ -846,19 +874,49 @@ button.icon.starred .ic {
 .dialog-warning {
   border-top: 3px solid var(--warning);
 }
-.dialog h2 {
-  margin: 0 0 12px;
+.dialog > h2 {
+  margin: 0;
+  padding: 18px 20px 10px;
   font-size: 15px;
+  overflow-wrap: anywhere;
 }
-.dialog-body p {
+.dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 20px 4px;
+  overflow-wrap: break-word;
+}
+/* :where() so a component's own margins (.setting-hint, .hint…) win. */
+:where(.dialog-body) p {
   margin: 0 0 10px;
   line-height: 1.5;
 }
+.dialog-body > .form-error {
+  margin-top: 10px;
+}
 .dialog-actions {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 16px;
+  padding: 14px 20px 16px;
+}
+/* An error beside the buttons, visible wherever the form is scrolled to. */
+.dialog-actions > .dialog-error {
+  flex: 1 1 200px;
+  align-self: center;
+  font-size: 12px;
+}
+/* Dialogs whose content can be longer than the window. */
+.dialog-long > .dialog-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.dialog-long > .dialog-body {
+  padding-bottom: 14px;
 }
 .form-grid {
   display: grid;
@@ -866,6 +924,7 @@ button.icon.starred .ic {
   gap: 10px 12px;
 }
 .form-grid label,
+.stack > label,
 .stack {
   display: flex;
   flex-direction: column;
@@ -877,6 +936,14 @@ button.icon.starred .ic {
   gap: 10px;
   color: var(--text);
   font-size: 13px;
+}
+/* The grid and the stack space their children; paragraphs add nothing. */
+.stack > p,
+.form-grid > p {
+  margin: 0;
+}
+.stack > .link {
+  align-self: flex-start;
 }
 .span-2 {
   grid-column: span 2;
@@ -890,13 +957,16 @@ button.icon.starred .ic {
   margin: 0;
 }
 label.checkbox {
+  display: flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
   color: var(--text);
 }
 label.checkbox input {
+  flex: none;
   width: auto;
+  margin: 0;
 }
 .fingerprint {
   display: grid;
@@ -1018,6 +1088,9 @@ code {
   padding: 6px;
   border-bottom: 1px solid var(--line);
 }
+.files-list > .tunnel {
+  align-items: stretch;
+}
 .tunnel-exposed {
   color: var(--warning);
   font-size: 11px;
@@ -1056,6 +1129,9 @@ code {
   --muted: #5e6b7d;
   --accent: #1f6fe5;
   --accent-ink: #ffffff;
+  --accent-text: #1a5fc6;
+  --danger-text: #b12c24;
+  --danger-ink: #ffffff;
   --danger: #c4332a;
   --warning: #8a5a00;
   --term-bg: #fbfcfe;
@@ -1106,9 +1182,20 @@ button.icon.starred {
   display: flex;
   gap: 6px;
 }
+.row > button {
+  flex: none;
+  white-space: nowrap;
+}
 
+/* A heading above its first snippet, not beside it. */
+.files-list > li:has(> .snippet-folder) {
+  flex-wrap: wrap;
+}
 .snippet-folder {
-  margin: 10px 6px 2px;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin: 10px 0 2px;
+  padding: 0 6px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -1169,6 +1256,25 @@ button.icon.starred {
   padding: 16px;
   overflow: auto;
 }
+/* Beside the session list there is no room for two columns: tools on top. */
+@media (max-width: 820px) {
+  .tools {
+    flex-direction: column;
+  }
+  .tools-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: auto;
+    flex: none;
+    max-height: 40%;
+    overflow-y: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tools-nav button {
+    padding: 3px 8px;
+  }
+}
 .tool-form {
   display: flex;
   flex-direction: column;
@@ -1195,6 +1301,20 @@ button.icon.starred {
 .tool-result {
   margin: 0;
   font-family: Menlo, "SF Mono", Consolas, monospace;
+}
+.tool-options {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.tool-seconds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tool-form > .hint,
+.tool-form > .form-error {
+  margin: 0;
 }
 .subnet {
   max-width: 480px;
@@ -1238,6 +1358,18 @@ button.icon.starred {
   padding: 8px 12px 12px;
   margin-top: 12px;
 }
+.forgot-password {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.forgot-password p {
+  margin: 0;
+  color: var(--warning);
+}
+.forgot-password .form-error {
+  color: var(--danger);
+}
 .macro-keys {
   margin: 0;
   max-height: 140px;
@@ -1262,7 +1394,7 @@ button.icon.starred {
 .broadcast-banner {
   padding: 4px 10px;
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
   font-weight: 600;
   font-size: 12px;
   letter-spacing: 0.02em;
@@ -1294,7 +1426,8 @@ button.icon.starred {
   display: none;
 }
 .broadcast-banner.receiving {
-  background: color-mix(in srgb, var(--danger) 70%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 70%, #000);
+  color: #fff;
   font-weight: 500;
 }
 .tab.broadcasting {
@@ -1494,16 +1627,25 @@ button.recording {
   right: 0;
 }
 .menu button.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .files-panel {
   min-width: min(220px, 60%);
   container-type: inline-size;
 }
+/* Little room: the names matter most, and the path gets its own row. */
 @container (max-width: 240px) {
-  .file-size {
+  .file-size,
+  .file-mode {
     display: none;
+  }
+  .files-head {
+    flex-wrap: wrap;
+  }
+  .files-path {
+    order: 1;
+    flex: 1 0 100%;
   }
 }
 
@@ -1729,7 +1871,6 @@ button.recording {
   text-align: right;
   padding: 0 8px;
   user-select: none;
-  opacity: 0.7;
 }
 .diff-text {
   white-space: pre;
@@ -1830,6 +1971,11 @@ button.recording {
 .crash-notice textarea {
   font-family: Menlo, "SF Mono", Consolas, monospace;
   font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
   width: 100%;
   resize: vertical;
 }
@@ -2066,6 +2212,7 @@ button.recording {
   border-radius: var(--radius);
   padding: 8px 12px 10px;
   margin: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2217,7 +2364,8 @@ button.recording {
   grid-column: span 2;
   font-size: 12px;
 }
-.icon-choice[aria-checked="true"] {
+.icon-choice[aria-checked="true"],
+.icon-choice[aria-pressed="true"] {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -2256,7 +2404,7 @@ button.recording {
 .files-root.on {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
 }
 /* Shared (team) sessions */
 .session-shared {
@@ -2274,6 +2422,18 @@ button.recording {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.shared-sources p,
+.shared-add p {
+  margin: 0;
+}
+.shared-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shared-note {
+  white-space: pre-line;
 }
 .shared-list {
   margin: 0;
@@ -2396,7 +2556,7 @@ button.recording {
 /* ============================================================ redesign: patch panel (2026-11) */
 
 .app {
-  grid-template-columns: 68px 272px 1fr;
+  grid-template-columns: 68px 272px minmax(0, 1fr);
 }
 
 /* Rail */
@@ -2428,7 +2588,7 @@ button.recording {
   border-color: transparent;
 }
 .rail-button.active {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 .rail-label {
@@ -2551,9 +2711,12 @@ button.recording {
 .pane-toolbar {
   background: var(--panel);
   padding: 5px 8px;
+  flex-wrap: wrap;
+  container-type: inline-size;
 }
 .pane-toolbar .pane-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
 }
@@ -2563,6 +2726,27 @@ button.recording {
   gap: 6px;
   padding: 4px 9px;
   border-radius: var(--radius);
+}
+/* The default window with the session list open: closer, not cut off. */
+@container (max-width: 720px) {
+  .pane-toolbar button {
+    gap: 5px;
+    padding: 4px 6px;
+  }
+  .pane-toolbar .toolbar-sep {
+    margin: 3px 3px;
+  }
+  /* The group after it has its own frame, and may be on the next row. */
+  .pane-toolbar .toolbar-sep:has(+ .segmented) {
+    display: none;
+  }
+}
+/* Wrapped onto more rows: separators would stand at row ends. */
+@container (max-width: 560px) {
+  .pane-toolbar .toolbar-sep {
+    visibility: hidden;
+    margin: 0;
+  }
 }
 .toolbar-sep {
   width: 1px;
@@ -2677,17 +2861,19 @@ button.recording {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* As wide as their labels need, and wrapping: equal columns cut off the longest. */
 .home-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .home-actions button {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
   white-space: nowrap;
   border-radius: 10px;
   background: var(--panel);
@@ -2702,7 +2888,7 @@ button.recording {
 }
 .home-lists {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   margin-top: 6px;
 }
@@ -2734,7 +2920,10 @@ button.recording {
 }
 @media (max-width: 900px) {
   .home-lists {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-inner {
+    padding: 32px 20px;
   }
 }
 
@@ -2794,6 +2983,17 @@ button.recording {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.host-port {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 10px 12px;
+}
+/* A labelled control that is more than one element (select and button). */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .form-section {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -2819,9 +3019,9 @@ button.recording {
 
 /* Macro editor */
 .macro-steps {
-  list-style: decimal;
+  list-style: none;
   margin: 0;
-  padding-left: 24px;
+  padding: 3px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2861,7 +3061,7 @@ button.recording {
   padding: 14px 20px;
   border-bottom: 1px solid var(--line);
 }
-.settings-dialog .dialog-actions {
+.settings-dialog > .dialog-actions {
   margin: 0;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
@@ -2895,6 +3095,10 @@ button.recording {
 .settings-error {
   font-size: 12px;
   max-width: 340px;
+}
+.settings-dialog > .dialog-body {
+  padding: 0;
+  overflow: hidden;
 }
 .settings-layout {
   display: grid;
@@ -3392,6 +3596,7 @@ kbd {
     --text: #ffffff;
     --hover: #34445a;
     --accent: #7db6ff;
+    --accent-text: #a5ccff;
     --accent-soft: rgb(125 182 255 / 0.24);
   }
   :root[data-theme="light"] {
@@ -3401,6 +3606,7 @@ kbd {
     --text: #000000;
     --hover: #dfe6ef;
     --accent: #0b4fbf;
+    --accent-text: #0b4fbf;
     --accent-soft: rgb(11 79 191 / 0.14);
   }
   button:focus-visible,
@@ -3494,17 +3700,22 @@ kbd {
   padding: 0;
   display: grid;
   gap: 6px;
-  min-width: 420px;
 }
 .credential-list li {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-rows: auto auto;
   column-gap: 8px;
   align-items: center;
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+.credential-name,
+.credential-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .credential-name {
   font-weight: 600;
@@ -3526,10 +3737,15 @@ kbd {
 }
 .credential-pick select {
   flex: 1;
+  min-width: 0;
+}
+.credential-pick button {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Several selected sessions */
-.session-item.selected > .session {
+.session-item.selected {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -3537,7 +3753,6 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 10px 6px;
   padding: 4px 6px 4px 10px;
   border-radius: var(--radius);
   background: var(--accent-soft);
@@ -3547,10 +3762,15 @@ kbd {
   flex: 1;
   font-weight: 600;
 }
-.bulk-edit input,
-.bulk-edit select {
-  margin: -4px 0 4px 24px;
-  width: calc(100% - 24px);
+/* A ticked field's input lines up with its label, not with the checkbox. */
+.bulk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bulk-field > :not(.checkbox) {
+  margin: 0 0 0 21px;
+  width: calc(100% - 21px);
 }
 
 /* Terminal right-click menu */
@@ -3576,4 +3796,64 @@ kbd {
 }
 .session-item.drop-after {
   box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* Where the terminal link under the pointer leads (OSC 8 text can hide it) */
+.link-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: flex;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  pointer-events: none;
+}
+.link-hint.top {
+  top: 8px;
+  bottom: auto;
+}
+.link-hint strong,
+.link-hint-keys {
+  flex: none;
+}
+.link-hint strong {
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.link-hint-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-hint-keys {
+  color: var(--muted);
+}
+
+/* Many tabs: "+" stays in reach while the tabs scroll */
+.tabbar {
+  scroll-padding-right: 36px;
+}
+.tab-new {
+  position: sticky;
+  right: -8px;
+  z-index: 1;
+  background: var(--bg);
+}
+
+/* Large folders: rows out of view cost no layout. The open menu hangs out of
+   its row, and focus rings stay inside, as such rows clip their content. */
+.remote-files > li:not(.menu-open, .files-empty) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+.remote-files button:focus-visible {
+  outline-offset: -2px;
 }

@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pencil, Play, Square, Trash2 } from "lucide-react";
 import { playMacro } from "../terminal/macro";
 import { subscribeOutput } from "../terminal/outputTap";
+import { Dialog } from "./Dialog";
 import { MacroEditDialog } from "./MacroEditDialog";
 import {
   type Macro,
@@ -31,6 +33,7 @@ export function SnippetsPanel({ terminalId, onClose, macrosVersion }: Props) {
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [macros, setMacros] = useState<Macro[]>([]);
   const [editing, setEditing] = useState<Macro | null>(null);
+  const [deleting, setDeleting] = useState<{ what: "snippet" | "macro"; name: string; run: () => Promise<void> } | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
@@ -96,11 +99,11 @@ export function SnippetsPanel({ terminalId, onClose, macrosVersion }: Props) {
                 </button>
                 <button type="button" className="icon" aria-label={`Edit ${s.name}`} title="Edit"
                   onClick={() => setMode({ kind: "edit", snippet: s })}>
-                  ✎
+                  <Pencil size={13} aria-hidden="true" />
                 </button>
                 <button type="button" className="icon danger" aria-label={`Delete ${s.name}`} title="Delete"
-                  onClick={() => void deleteSnippet(s.id).then(refresh, (e) => setError(String(e?.message ?? e)))}>
-                  ×
+                  onClick={() => setDeleting({ what: "snippet", name: s.name, run: () => deleteSnippet(s.id).then(refresh) })}>
+                  <Trash2 size={13} aria-hidden="true" />
                 </button>
               </div>
             </li>
@@ -112,20 +115,20 @@ export function SnippetsPanel({ terminalId, onClose, macrosVersion }: Props) {
                 <span className="snippet-name">{m.name}</span>
                 {playing === m.id ? (
                   <button type="button" className="icon" aria-label={`Stop ${m.name}`} title="Stop" onClick={() => stop.current?.abort()}>
-                    ■
+                    <Square size={12} fill="currentColor" aria-hidden="true" />
                   </button>
                 ) : (
                   <button type="button" className="icon" aria-label={`Play ${m.name}`} title="Play in this terminal" disabled={playing !== null}
                     onClick={() => void play(m)}>
-                    ▶
+                    <Play size={13} aria-hidden="true" />
                   </button>
                 )}
                 <button type="button" className="icon" aria-label={`Edit ${m.name}`} title="Edit" onClick={() => setEditing(m)}>
-                  ✎
+                  <Pencil size={13} aria-hidden="true" />
                 </button>
                 <button type="button" className="icon danger" aria-label={`Delete ${m.name}`} title="Delete"
-                  onClick={() => void deleteMacro(m.id).then(refreshMacros, (e) => setError(String(e?.message ?? e)))}>
-                  ×
+                  onClick={() => setDeleting({ what: "macro", name: m.name, run: () => deleteMacro(m.id).then(refreshMacros) })}>
+                  <Trash2 size={13} aria-hidden="true" />
                 </button>
               </div>
             </li>
@@ -133,6 +136,34 @@ export function SnippetsPanel({ terminalId, onClose, macrosVersion }: Props) {
         </ul>
       )}
 
+      {deleting && (
+        <Dialog
+          title={`Delete ${deleting.what}?`}
+          tone="warning"
+          onCancel={() => setDeleting(null)}
+          actions={
+            <>
+              <button type="button" onClick={() => setDeleting(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  setDeleting(null);
+                  deleting.run().catch((e) => setError(String(e?.message ?? e)));
+                }}
+              >
+                Delete
+              </button>
+            </>
+          }
+        >
+          <p>
+            <strong>{deleting.name}</strong> will be deleted. This cannot be undone.
+          </p>
+        </Dialog>
+      )}
       {editing && (
         <MacroEditDialog
           macro={editing}

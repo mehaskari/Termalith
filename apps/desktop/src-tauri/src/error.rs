@@ -16,6 +16,16 @@ pub struct IpcError {
     detail: Option<serde_json::Value>,
 }
 
+/// Runs work that may take a moment (a large file or many database rows).
+/// Plain commands run on the main thread, where it would freeze the window.
+pub async fn off_main_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
+) -> Result<T, IpcError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| IpcError::internal("the operation stopped unexpectedly"))?
+}
+
 impl IpcError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new("internal", message)

@@ -57,11 +57,11 @@ fn is_password_prompt(p: &KbdPrompt) -> bool {
     let t = p.text.to_lowercase();
     // "One-time password:" wants a code; the saved password would only use
     // up a try (and tell it to a second-factor service).
-    let code = [
-        "one-time", "one time", "onetime", "otp", "token", "passcode",
-    ]
-    .iter()
-    .any(|w| t.contains(w));
+    // Whole words, as prompts also hold user and host names.
+    let code = t.contains("one-time")
+        || t.contains("one time")
+        || t.split(|c: char| !c.is_alphanumeric())
+            .any(|w| ["onetime", "otp", "token", "passcode"].contains(&w));
     !p.echo && !code && (t.contains("password") || t.contains("passphrase"))
 }
 
@@ -143,6 +143,7 @@ mod tests {
         };
         assert!(is_password_prompt(&p("Password: ", false)));
         assert!(is_password_prompt(&p("admin@host's password:", false)));
+        assert!(is_password_prompt(&p("Password for me@footprint:", false)));
         for code in [
             "Verification code: ",
             "One-time password (OATH) for `me': ",

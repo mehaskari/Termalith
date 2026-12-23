@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 (2026-12-23)
 
 - **Security: the master password now covers shared credentials.** In 0.8.0
   and 0.8.1 setting a master password left the passwords of shared
@@ -14,8 +14,9 @@
   only that session. *Connect as…* another user never tries a password saved
   for someone else.
 - **Security: a saved password stays with its server.** If a shared session
-  file changes a session's address, port, protocol or kind of login, the saved
-  password is deleted and asked again, instead of being sent to the new place.
+  file changes a session's address, port, protocol, kind of login or jump host,
+  the saved password is deleted and asked again, instead of being sent to the
+  new place.
 - **Security: safer file servers.** An HTTP share without a login answers only
   to its IP address or a local computer name, so a web page cannot reach it
   through your browser. After five wrong logins HTTP and FTP make that address
@@ -26,6 +27,9 @@
   characters in a host are refused for Mosh and external viewers; the data
   folder is private on macOS and Linux; the update check and shared files
   never follow a redirect to plain HTTP.
+- **Fixed:** an FTP server that accepts the connection but says nothing was
+  waited for without limit. After a minute Termalith gives up and names the
+  usual reason, a missing *Implicit TLS*.
 - **Fixed:** editing another user's file as root made root its owner.
 - **Fixed:** a "One-time password" question was answered with the saved
   password. You are asked for the code now.
@@ -40,6 +44,47 @@
   from a shared credential could not be imported at all.
 - **Fixed:** on Windows in languages other than English, a serial port used by
   another program was reported as missing.
+- **Large session lists and folders respond much faster.** With thousands of
+  sessions, switching tabs and dragging no longer wait for the whole list; a
+  folder with thousands of files stays quick while you type and transfer.
+- **Faster transfers to distant servers.** Folders with many small files
+  arrive several times faster over SFTP, and uploads from a file browser
+  session are faster too.
+- **Fixed: SFTP transfers failed with a timeout on slow lines** (below about
+  400 KiB/s).
+- **A server that does not answer is reported sooner:** after about 20
+  seconds, also behind a proxy or jump host; one that accepts the connection
+  but stays silent, after a minute.
+- **Imports are faster and all or nothing.** An entry that cannot be saved is
+  named and nothing is imported; a jump host that cannot be linked is reported
+  and no longer stops the import. Large imports, exports and saving terminal
+  output no longer freeze the window.
+- **Terminals:** with many open, the first ones no longer go blank for
+  seconds. Copied, saved and moved output keeps wrapped lines whole. Keyword
+  colors go on in long and continuous output; the newest 1,000 colored words
+  are kept.
+- **Links in terminal output** open only with Cmd/Ctrl+click, whatever kind
+  they are, and pointing at one shows the address it really leads to.
+- **Remote desktop:** keys no longer stay pressed after you switch away, fast
+  typing loses nothing, and trackpad scrolling is calmer.
+- **Asks first:** opening more than 10 sessions at once, *Close others* while
+  connections are open (with *Ask before closing a connected tab*), closing a
+  connected Mosh tab, and deleting a snippet or macro.
+- **Tabs:** an automatic reconnect keeps the tab's place and no longer takes
+  the focus from the terminal you type in. Duplicating or splitting a Mosh tab
+  opens the session again.
+- **Fixed:** *Import sessions* on the Home screen did not fit its button.
+- **Dialogs:** the buttons stay visible in small windows, everything can be
+  reached with the keyboard, and contrast is better. <kbd>Esc</kbd> in
+  Credentials no longer closes the session editor behind it, and
+  <kbd>Enter</kbd> in the master password and shared session fields no longer
+  closes Settings.
+- **Fixed:** unlocking saved passwords from Settings reloaded the window.
+- **Fixed:** a finished upload took you back to its folder.
+- **Fixed:** Telnet's automatic login did not work with only a shared
+  credential.
+- **Fixed:** typing in a terminal's own window did not keep saved passwords
+  from locking; sessions outside folders could not be sorted by name again.
 - **Documentation:** the user guide, website and README are checked against
   the app and completed: more troubleshooting (serial consoles included),
   backup and moving to another computer, what is stored where, and the 0.8

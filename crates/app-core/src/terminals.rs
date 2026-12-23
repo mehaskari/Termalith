@@ -214,7 +214,14 @@ impl TerminalHub {
         let conn = match self.target(id)? {
             Target::Ssh(t) => Arc::clone(&t.conn),
             // A shell on a file browser's connection: no second login.
-            Target::Files(c) => c,
+            Target::Files(c) => {
+                let id = self.open_shell_on(Arc::clone(&c), size, sink).await?;
+                // Its SFTP channel was set up for a connection without a
+                // terminal; the next use opens one that leaves room for
+                // typing.
+                *c.sftp.lock().await = None;
+                return Ok(id);
+            }
             Target::Local(_)
             | Target::Serial(_)
             | Target::Telnet(_)
@@ -346,8 +353,16 @@ impl TerminalHub {
                 Box::new(tcp)
             }
             (Some(ssh), _) => Box::new(
-                ssh.open_direct_tcpip(host, port, std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
-                    .await?,
+                tokio::time::timeout(
+                    TELNET_CONNECT_TIMEOUT,
+                    ssh.open_direct_tcpip(
+                        host,
+                        port,
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                    ),
+                )
+                .await
+                .map_err(|_| AppError::Network(format!("{host}:{port} did not answer")))??,
             ),
         };
         self.open_telnet_stream(stream, via, size, login, sink)

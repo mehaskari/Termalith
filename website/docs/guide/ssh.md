@@ -100,7 +100,7 @@ and font**:
   directly.
 - **Allow old SSH algorithms:** for old switches and routers, see
   [Old switches and routers](#old-switches-and-routers).
-- **Appearance:** colors, font size and font for this session only; see
+- **Look: icon, colors and font:** colors, font size and font for this session only; see
   [Terminals](terminals.md#per-session-look).
 
 ## Reconnect
@@ -134,6 +134,8 @@ installed on your computer (macOS: `brew install mosh`; Linux: the `mosh`
 package); the server needs `mosh-server`. Mosh signs in with your system's
 `ssh` and its known hosts, in the terminal, so the password is typed there
 and not saved. Jump hosts and forwarding are not available with Mosh.
+Duplicating or splitting a Mosh tab starts the session again, as Mosh
+cannot share a connection.
 
 ## SSH keys
 

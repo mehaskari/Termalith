@@ -1,13 +1,15 @@
 //! SFTP file-browser IPC. Downloads always land in the backend-chosen
 //! downloads directory; uploads take a token for a file the user dropped.
 
+use std::sync::Arc;
+
 use app_core::{MAX_EDIT_BYTES, TransferEvent, decode_text, remote_join, safe_file_name};
 use protocol_ssh::{RemoteEntry, RemoteKind};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tauri::ipc::Channel;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -139,11 +141,16 @@ pub async fn sftp_upload(
     let files = state.hub.files(terminal_id).await?;
     let local = state.dropped.take(token)?;
     let connection = connection.unwrap_or_default();
-    Ok(state
-        .transfers
-        .start_upload(files, local, &dir, &connection, move |e| {
-            let _ = on_event.send(e);
-        })?)
+    let transfers = Arc::clone(&state.transfers);
+    // Reads the whole tree of a dropped folder first.
+    off_main_thread(move || {
+        Ok(
+            transfers.start_upload(files, local, &dir, &connection, move |e| {
+                let _ = on_event.send(e);
+            })?,
+        )
+    })
+    .await
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]

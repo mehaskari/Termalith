@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ArrowLeftRight, House, Info, KeyRound, Laptop, Plug, Settings, Usb, Wrench } from "lucide-react";
 import type { ShellChoice } from "../terminal/api";
+import { focusFirstItem, menuKeyDown } from "./menuKeys";
 
 interface RailButtonProps {
   icon: LucideIcon;
@@ -55,19 +56,24 @@ export function AppRail(p: {
 }) {
   const [menu, setMenu] = useState<"shells" | "transfer" | null>(null);
   const ref = useRef<HTMLElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuOpener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setMenu(null);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
-    };
+    // Arrow keys work at once; Escape and Tab go back to the button.
+    const opener = document.activeElement;
+    focusFirstItem(menuRef.current);
+    menuOpener.current = opener instanceof HTMLElement ? opener : null;
+    return () => window.removeEventListener("mousedown", close);
   }, [menu]);
+  const closeMenu = () => {
+    setMenu(null);
+    menuOpener.current?.focus();
+  };
   const run = (f: () => void) => () => {
     setMenu(null);
     f();
@@ -102,7 +108,7 @@ export function AppRail(p: {
       <RailButton icon={Settings} label="Settings" title="Settings" onClick={p.onSettings} />
       <RailButton icon={Info} label="About" title="About Termalith" onClick={p.onAbout} />
       {menu === "shells" && (
-        <div className="menu rail-menu" role="menu" style={{ top: 132 }}>
+        <div ref={menuRef} className="menu rail-menu" role="menu" onKeyDown={(e) => menuKeyDown(e, closeMenu)} style={{ top: 132 }}>
           {p.shells.map((s) => (
             <button key={s.id} type="button" role="menuitem" title={s.id} onClick={run(() => p.onLocalTerminal(s.id))}>
               {s.name}
@@ -111,7 +117,7 @@ export function AppRail(p: {
         </div>
       )}
       {menu === "transfer" && (
-        <div className="menu rail-menu" role="menu" style={{ top: 330 }}>
+        <div ref={menuRef} className="menu rail-menu" role="menu" onKeyDown={(e) => menuKeyDown(e, closeMenu)} style={{ top: 330 }}>
           <button type="button" role="menuitem" onClick={run(p.onImport)}>
             Import ~/.ssh/config…
           </button>

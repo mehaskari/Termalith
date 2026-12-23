@@ -67,6 +67,7 @@ export function MacroEditDialog({ macro, onSaved, onCancel }: { macro: Macro; on
   return (
     <Dialog
       title="Edit macro"
+      className="dialog-long"
       onCancel={onCancel}
       actions={
         <>
@@ -82,7 +83,7 @@ export function MacroEditDialog({ macro, onSaved, onCancel }: { macro: Macro; on
       <div className="form-grid">
         <label className="span-2">
           Name
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <input value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <p className="hint span-2">
           Each step waits (seconds, or until the terminal shows a text such as <code>#</code>), then types its

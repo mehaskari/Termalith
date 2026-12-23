@@ -47,6 +47,19 @@ export function SharedSessionsSettings({ onChanged }: { onChanged: () => void })
   }
 
   const name = label.trim();
+  const canAddUrl = !busy && !!name && url.trim().startsWith("https://");
+  const addUrl = () =>
+    void act(async () => {
+      await addSharedUrl(name, url.trim());
+      setLabel("");
+      setUrl("");
+    });
+  /** Why the Add buttons are off. */
+  const missing = !name
+    ? "Type a folder name first, then add a file or an address."
+    : url.trim() && !url.trim().startsWith("https://")
+      ? "The address must start with https://."
+      : null;
   return (
     <fieldset className="span-2 shared-sources">
       <legend>Shared sessions</legend>
@@ -55,47 +68,56 @@ export function SharedSessionsSettings({ onChanged }: { onChanged: () => void })
         with this name, read-only, and are refreshed at every start. Saved passwords stay on this computer.
       </p>
       {sources.length > 0 && (
+        <>
         <ul className="shared-list">
           {sources.map((s) => (
             <li key={s.id}>
               <strong>{s.label}</strong> <code title={s.location}>{s.location}</code>{" "}
-              <span className="hint">
+              <span className={s.lastError ? "form-error" : "hint"}>
                 {s.lastError ? `could not read: ${s.lastError}` : `${s.sessions} session${s.sessions === 1 ? "" : "s"}`}
               </span>
-              <button type="button" disabled={busy} onClick={() => void act(() => removeSharedSource(s.id), false)}>
+              <button type="button" disabled={busy} aria-label={`Remove ${s.label}`} onClick={() => void act(() => removeSharedSource(s.id), false)}>
                 Remove
               </button>
             </li>
           ))}
         </ul>
-      )}
-      <div className="row">
-        <input value={label} placeholder="Folder name, e.g. Team" aria-label="Shared folder name"
-          onChange={(e) => setLabel(e.target.value)} />
-        <button type="button" disabled={busy || !name} onClick={() => void act(async () => {
-          const id = await addSharedFile(name);
-          if (id) setLabel("");
-        })}>
-          Add file…
-        </button>
-      </div>
-      <div className="row">
-        <input value={url} placeholder="https://intranet.example/termalith-sessions.json" aria-label="Shared file address"
-          spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
-        <button type="button" disabled={busy || !name || !url.trim().startsWith("https://")} onClick={() => void act(async () => {
-          await addSharedUrl(name, url.trim());
-          setLabel("");
-          setUrl("");
-        })}>
-          Add address
-        </button>
-        {sources.length > 0 && (
+        <div className="row">
           <button type="button" disabled={busy} onClick={() => void act(async () => {})}>
             Refresh now
           </button>
-        )}
+        </div>
+        </>
+      )}
+      <div
+        className="shared-add"
+        onKeyDown={(e) => {
+          // Enter adds the address; it must not save and close Settings.
+          if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+          e.preventDefault();
+          if (canAddUrl) addUrl();
+        }}
+      >
+        <div className="row">
+          <input value={label} placeholder="Folder name, e.g. Team" aria-label="Shared folder name"
+            onChange={(e) => setLabel(e.target.value)} />
+          <button type="button" disabled={busy || !name} onClick={() => void act(async () => {
+            const id = await addSharedFile(name);
+            if (id) setLabel("");
+          })}>
+            Add file…
+          </button>
+        </div>
+        <div className="row">
+          <input value={url} placeholder="https://intranet.example/termalith-sessions.json" aria-label="Shared file address"
+            spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
+          <button type="button" disabled={!canAddUrl} onClick={addUrl}>
+            Add address
+          </button>
+        </div>
+        {missing && <p className="hint">{missing}</p>}
       </div>
-      {note && <p className="files-error" role="alert" style={{ whiteSpace: "pre-line" }}>{note}</p>}
+      {note && <p className="form-error shared-note" role="alert">{note}</p>}
     </fieldset>
   );
 }

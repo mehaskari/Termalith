@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { type Credential, type SessionInput, type SessionRecord, listCredentials } from "../terminal/api";
 import { Dialog } from "./Dialog";
 import { validUserName } from "./UserNameDialog";
@@ -64,16 +64,15 @@ export function BulkEditDialog({
   }, []);
 
   const portNumber = Number(port);
-  const problems = [
-    use.username && username.trim() && !validUserName(username) ? "User name: no spaces, not starting with - or /." : "",
-    use.port && !(Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535) ? "Port must be 1-65535." : "",
-    use.tags && parseTags(tags).length === 0 ? "Type at least one tag." : "",
-  ].filter(Boolean);
+  const userOk = !username.trim() || validUserName(username);
+  const portOk = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535;
+  const tagsOk = parseTags(tags).length > 0;
+  const ready = !busy && (!use.username || userOk) && (!use.port || portOk) && (!use.tags || tagsOk);
   const any = Object.values(use).some(Boolean);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!any || problems.length > 0) return;
+    if (!any || !ready) return;
     setBusy(true);
     const failed = await onApply({
       username: use.username ? username.trim() : undefined,
@@ -86,11 +85,20 @@ export function BulkEditDialog({
     setErrors(failed);
   }
 
-  const tick = (key: keyof typeof use, label: string) => (
-    <label className="checkbox">
-      <input type="checkbox" checked={use[key]} onChange={(e) => setUse({ ...use, [key]: e.target.checked })} />
-      {label}
-    </label>
+  /** A field that changes only when ticked; its input shows below the box. */
+  const field = (key: keyof typeof use, label: string, input: ReactNode, problem = "") => (
+    <div className="bulk-field">
+      <label className="checkbox">
+        <input type="checkbox" checked={use[key]} onChange={(e) => setUse({ ...use, [key]: e.target.checked })} />
+        {label}
+      </label>
+      {use[key] && input}
+      {use[key] && problem && (
+        <p className="form-error" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
   );
 
   return (
@@ -102,29 +110,44 @@ export function BulkEditDialog({
           <button type="button" onClick={onCancel}>
             {errors.length ? "Close" : "Cancel"}
           </button>
-          <button type="submit" form="bulk-form" className="primary" disabled={busy || !any || problems.length > 0}>
+          <button type="submit" form="bulk-form" className="primary" disabled={!any || !ready}>
             Apply to {sessions.length}
           </button>
         </>
       }
     >
-      <form id="bulk-form" className="stack bulk-edit" onSubmit={submit}>
+      <form id="bulk-form" className="stack" onSubmit={submit}>
         <p className="hint">Tick what to change; everything else stays as it is in each session.</p>
-        {tick("username", "User name")}
-        {use.username && (
+        {field(
+          "username",
+          "User name",
           <input
             aria-label="New user name"
             value={username}
             placeholder="Empty: asked when connecting (SSH)"
             spellCheck={false}
             autoCapitalize="off"
+            aria-invalid={userOk ? undefined : true}
             onChange={(e) => setUsername(e.target.value)}
-          />
+          />,
+          userOk ? "" : "No spaces, and not starting with - or /.",
         )}
-        {tick("port", "Port")}
-        {use.port && <input aria-label="New port" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} />}
-        {tick("folder", "Folder")}
-        {use.folder && (
+        {field(
+          "port",
+          "Port",
+          <input
+            aria-label="New port"
+            inputMode="numeric"
+            value={port}
+            placeholder="1-65535"
+            aria-invalid={port && !portOk ? true : undefined}
+            onChange={(e) => setPort(e.target.value)}
+          />,
+          port && !portOk ? "Port must be 1-65535." : "",
+        )}
+        {field(
+          "folder",
+          "Folder",
           <>
             <input
               aria-label="New folder"
@@ -138,10 +161,11 @@ export function BulkEditDialog({
                 <option key={f} value={f} />
               ))}
             </datalist>
-          </>
+          </>,
         )}
-        {tick("credential", "Credential")}
-        {use.credential && (
+        {field(
+          "credential",
+          "Credential",
           <select aria-label="New credential" value={credentialId} onChange={(e) => setCredentialId(e.target.value)}>
             <option value="">None (each session&apos;s own login)</option>
             {credentials.map((c) => (
@@ -149,17 +173,18 @@ export function BulkEditDialog({
                 {c.name} ({c.username})
               </option>
             ))}
-          </select>
+          </select>,
         )}
-        {tick("tags", "Add tags")}
-        {use.tags && (
-          <input aria-label="Tags to add" value={tags} placeholder="Comma-separated, e.g. prod, web" onChange={(e) => setTags(e.target.value)} />
+        {field(
+          "tags",
+          "Add tags",
+          <input
+            aria-label="Tags to add"
+            value={tags}
+            placeholder="Comma-separated, e.g. prod, web"
+            onChange={(e) => setTags(e.target.value)}
+          />,
         )}
-        {problems.map((m) => (
-          <p key={m} className="form-error">
-            {m}
-          </p>
-        ))}
         {errors.length > 0 && (
           <div className="form-error" role="alert">
             Not changed:

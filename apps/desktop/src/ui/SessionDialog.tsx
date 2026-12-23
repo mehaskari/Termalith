@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Credential,
   type DesktopClients,
@@ -7,6 +7,7 @@ import {
   type SessionRecord,
   type SerialPortInfo,
   desktopClients,
+  getSettings,
   isIpcError,
   listCredentials,
   serialPorts,
@@ -14,16 +15,13 @@ import {
 import { CredentialsDialog } from "./CredentialsDialog";
 import { KEEPALIVE_CHOICES } from "./SettingsDialog";
 import { Dialog } from "./Dialog";
+import { radioKeyDown } from "./menuKeys";
 import { ProtocolBadge } from "./icons";
 import { IconPicker } from "./sessionIcons";
 import { TERMINAL_SCHEMES } from "./theme";
 import { parseTypedConnection } from "./commandLine";
+import { autoLoginProblem, currentSystem, desktopHint, x11Hint } from "./sessionHints";
 import { type SessionFormState, allFolderPaths, applyTypedConnection, emptyForm, formFromSession, isFileStore, parseForm, withProtocol } from "./sessionList";
-
-const INSTALL_HINT: Record<"rdp" | "vnc", string> = {
-  rdp: "No RDP client is installed, so this session opens inside Termalith (no client needed). To use an external client, install Windows App (macOS) or FreeRDP (xfreerdp, Linux); Windows normally includes Remote Desktop Connection.",
-  vnc: "No VNC client is installed, so this session opens inside Termalith (no client needed). To use an external client: Screen Sharing on macOS, TigerVNC or RealVNC Viewer on Windows, TigerVNC (vncviewer) on Linux.",
-};
 
 interface Props {
   mode: "create" | "edit" | "quick";
@@ -97,14 +95,20 @@ export function SessionDialog({
   const folderChoices = useMemo(() => allFolderPaths(sessions, folders), [sessions, folders]);
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  // Bring the refused field into view and put the cursor there.
+  useEffect(() => {
+    if (error?.field) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [error]);
   const set = (patch: Partial<SessionFormState>) => setForm((f) => ({ ...f, ...patch }));
   const invalid = (field: string) => (error?.field === field ? true : undefined);
+  /** "Show RDP and VNC inside Termalith" is on. */
+  const [embedded, setEmbedded] = useState(false);
   const [clients, setClients] = useState<DesktopClients | null>(null);
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [managing, setManaging] = useState(false);
-  const loadCredentials = () => listCredentials().then(setCredentials, () => {});
   useEffect(() => {
-    if (mode !== "quick") void loadCredentials();
+    if (mode !== "quick") listCredentials().then(setCredentials, () => {});
   }, [mode]);
   const credential = credentials.find((c) => c.id === form.credentialId);
   // Mosh logs in with its own ssh; Telnet needs one only for automatic login.
@@ -113,6 +117,8 @@ export function SessionDialog({
     form.protocol !== "serial" &&
     !(form.protocol === "ssh" && form.mosh) &&
     (form.protocol !== "telnet" || form.telnetLogin);
+  /** The credential the session logs in with; its user name replaces the typed one. */
+  const fromCredential = credentialApplies ? credential : undefined;
   const ssh = form.protocol === "ssh";
   const shell = ssh && !form.filesOnly;
   const desktop = form.protocol === "rdp" || form.protocol === "vnc";
@@ -122,8 +128,22 @@ export function SessionDialog({
     if (serial && ports === null) serialPorts().then(setPorts, () => setPorts([]));
   }, [serial, ports]);
   useEffect(() => {
-    if (desktop && !clients) desktopClients().then(setClients, () => {});
+    if (!desktop || clients) return;
+    // The setting first, so the hint does not change after it is shown.
+    getSettings()
+      .then((x) => setEmbedded(x.embeddedRdp), () => {})
+      .then(desktopClients)
+      .then(setClients, () => {});
   }, [desktop, clients]);
+  const usernameLabel =
+    (form.protocol === "s3" ? "Access key ID" : "Username") +
+    (fromCredential
+      ? " (from the credential)"
+      : form.protocol === "s3" || mode === "quick" || (form.protocol === "telnet" && form.telnetLogin)
+        ? ""
+        : ssh
+          ? " (asked if empty)"
+          : " (optional)");
   const client = !desktop || !clients ? undefined : clients[form.protocol as "rdp" | "vnc"];
   // Folded sections start open when they hold something; the user opens
   // and closes them, and an error inside opens its section.
@@ -154,6 +174,11 @@ export function SessionDialog({
       if (parsed.field === "lookFontSize") setLookOpen(true);
       return;
     }
+    const missing = autoLoginProblem(read);
+    if (missing) {
+      setError({ field: "username", message: missing });
+      return;
+    }
     setBusy(true);
     try {
       await onSubmit(parsed.value);
@@ -166,9 +191,15 @@ export function SessionDialog({
   return (
     <Dialog
       title={TITLES[mode]}
+      className="dialog-long"
       onCancel={onCancel}
       actions={
         <>
+          {error && (
+            <p className="form-error dialog-error" role="alert">
+              {error.message}
+            </p>
+          )}
           <button type="button" onClick={onCancel}>
             Cancel
           </button>
@@ -178,19 +209,20 @@ export function SessionDialog({
         </>
       }
     >
-      <form id="session-form" className="form-grid" onSubmit={submit} noValidate>
+      <form ref={formRef} id="session-form" className="form-grid" onSubmit={submit} noValidate>
         {mode !== "quick" && (
           <div className="span-2 type-field">
             <span className="field-label" id="session-type-label">
               Type
             </span>
-            <div className="type-tiles" role="radiogroup" aria-labelledby="session-type-label">
+            <div className="type-tiles" role="radiogroup" aria-labelledby="session-type-label" onKeyDown={radioKeyDown}>
               {SESSION_TYPES.map((t) => (
                 <button
                   key={t.protocol}
                   type="button"
                   role="radio"
                   aria-checked={form.protocol === t.protocol}
+                  tabIndex={form.protocol === t.protocol ? 0 : -1}
                   className={`type-tile ${form.protocol === t.protocol ? "selected" : ""}`}
                   onClick={() => setForm((f) => withProtocol(f, t.protocol))}
                 >
@@ -206,9 +238,7 @@ export function SessionDialog({
         )}
         {desktop && clients && (
           <p className="hint span-2">
-            {client
-              ? `Opens in ${client.name} (external window).${client.asksPasswordFirst ? " You will be asked for the password when connecting; it is not saved." : " The client asks for credentials itself."}`
-              : INSTALL_HINT[form.protocol as "rdp" | "vnc"]}
+            {desktopHint(form.protocol as "rdp" | "vnc", client ?? null, embedded)}
           </p>
         )}
         {form.protocol === "telnet" && (
@@ -244,7 +274,7 @@ export function SessionDialog({
           <label className="span-2">
             Name
             <input
-              autoFocus
+              data-autofocus=""
               value={form.name}
               aria-invalid={invalid("name")}
               onChange={(e) => set({ name: e.target.value })}
@@ -329,39 +359,53 @@ export function SessionDialog({
           </>
         )}
         {!serial && (
-        <label className="span-2">
-          Host
-          <input
-            autoFocus={mode === "quick"}
-            value={form.host}
-            placeholder={mode === "quick" ? "host, user@host:port or ssh -p 2222 user@host" : "server.example.com or 10.0.0.5"}
-            onBlur={() => {
-              const read = readTypedHost(form);
-              if (read && read !== form) setForm(read);
-            }}
-            spellCheck={false}
-            autoCapitalize="off"
-            aria-invalid={invalid("host")}
-            onChange={(e) => set({ host: e.target.value })}
-          />
-        </label>
+          <div className="span-2 host-port">
+            <label>
+              Host
+              <input
+                data-autofocus={mode === "quick" ? "" : undefined}
+                value={form.host}
+                placeholder={mode === "quick" ? "host, user@host:port or ssh -p 2222 user@host" : "server.example.com or 10.0.0.5"}
+                onBlur={() => {
+                  const read = readTypedHost(form);
+                  if (read && read !== form) setForm(read);
+                }}
+                spellCheck={false}
+                autoCapitalize="off"
+                aria-invalid={invalid("host")}
+                onChange={(e) => set({ host: e.target.value })}
+              />
+            </label>
+            <label>
+              Port
+              <input
+                value={form.port}
+                inputMode="numeric"
+                aria-invalid={invalid("port")}
+                onChange={(e) => set({ port: e.target.value })}
+              />
+            </label>
+          </div>
         )}
-        {!serial && (
-        <label>
-          Port
-          <input
-            value={form.port}
-            inputMode="numeric"
-            aria-invalid={invalid("port")}
-            onChange={(e) => set({ port: e.target.value })}
-          />
-        </label>
+        {form.protocol === "telnet" && (
+          <label className="checkbox span-2">
+            <input
+              type="checkbox"
+              checked={form.telnetLogin}
+              onChange={(e) => set({ telnetLogin: e.target.checked })}
+            />
+            Log in automatically (types the user name and password at the device&apos;s prompts)
+          </label>
         )}
         {credentialApplies && (
-          <label>
-            Credential
+          <div className="span-2 field">
+            <label htmlFor="session-credential">Credential</label>
             <span className="credential-pick">
-              <select value={form.credentialId} onChange={(e) => set({ credentialId: e.target.value })}>
+              <select
+                id="session-credential"
+                value={form.credentialId}
+                onChange={(e) => set({ credentialId: e.target.value })}
+              >
                 <option value="">None (this session&apos;s own login)</option>
                 {credentials.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -370,25 +414,24 @@ export function SessionDialog({
                 ))}
                 {form.credentialId && !credential && <option value={form.credentialId}>…</option>}
               </select>
-              <button type="button" onClick={() => setManaging(true)}>
+              <button type="button" aria-label="Manage credentials" onClick={() => setManaging(true)}>
                 Manage…
               </button>
             </span>
-          </label>
+          </div>
         )}
         {!serial && (
-        <label>
-          {ssh ? (mode === "quick" ? "Username" : "Username (asked if empty)") : form.protocol === "s3" ? "Access key ID" : "Username (optional)"}
-          <input
-            value={credentialApplies && credential ? credential.username : form.username}
-            disabled={credentialApplies && !!credential}
-            title={credentialApplies && credential ? `From the credential ${credential.name}` : undefined}
-            spellCheck={false}
-            autoCapitalize="off"
-            aria-invalid={invalid("username")}
-            onChange={(e) => set({ username: e.target.value })}
-          />
-        </label>
+          <label className={ssh || form.protocol === "rdp" ? undefined : "span-2"}>
+            {usernameLabel}
+            <input
+              value={fromCredential ? fromCredential.username : form.username}
+              disabled={!!fromCredential}
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-invalid={invalid("username")}
+              onChange={(e) => set({ username: e.target.value })}
+            />
+          </label>
         )}
         {form.protocol === "ftps" && (
           <label className="checkbox span-2">
@@ -405,25 +448,12 @@ export function SessionDialog({
             Implicit TLS (older servers on port 990)
           </label>
         )}
-        {form.protocol === "telnet" && (
-          <>
-            <label className="checkbox span-2">
-              <input
-                type="checkbox"
-                checked={form.telnetLogin && !!form.username.trim()}
-                disabled={!form.username.trim()}
-                onChange={(e) => set({ telnetLogin: e.target.checked })}
-              />
-              Log in automatically (types the user name and password at the device&apos;s prompts)
-            </label>
-            {form.telnetLogin && form.username.trim() && (
-              <p className="hint span-2">
-                You are asked for the password when connecting; it can be saved in the keychain, and is saved
-                only after the device shows its prompt (# &gt; $). The password still crosses the network
-                unencrypted, as with typing it.
-              </p>
-            )}
-          </>
+        {form.protocol === "telnet" && form.telnetLogin && (
+          <p className="hint span-2">
+            You are asked for the password when connecting; it can be saved in the keychain, and is saved only
+            after the device shows its prompt (# &gt; $). The password still crosses the network unencrypted, as
+            with typing it.
+          </p>
         )}
         {form.protocol === "s3" && (
           <>
@@ -620,8 +650,7 @@ export function SessionDialog({
         )}
         {shell && form.x11Forward && (
           <p className="hint span-2">
-            Needs a local X server: XQuartz on macOS, VcXsrv or Xming on Windows. Programs on the server can
-            then open windows on your screen.
+            {x11Hint(currentSystem())}
           </p>
         )}
         {shell && form.forwardAgent && (
@@ -689,18 +718,20 @@ export function SessionDialog({
             </div>
           </details>
         )}
-        {error && (
-          <p className="form-error span-2" role="alert">
-            {error.message}
-          </p>
-        )}
       </form>
       {managing && (
         <CredentialsDialog
           canSave={canSave}
           onClose={() => {
             setManaging(false);
-            void loadCredentials();
+            void listCredentials().then(
+              (list) => {
+                setCredentials(list);
+                // The chosen one may have been deleted there.
+                setForm((f) => (list.some((c) => c.id === f.credentialId) ? f : { ...f, credentialId: "" }));
+              },
+              () => {},
+            );
           }}
         />
       )}

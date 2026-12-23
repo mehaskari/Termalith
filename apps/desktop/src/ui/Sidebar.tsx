@@ -1,8 +1,9 @@
-import { type ReactElement, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionIcon, SessionRecord } from "../terminal/api";
+import { useHandlers } from "../app/useHandlers";
 import { Dialog } from "./Dialog";
 import { Icon, type LinkState, LinkLight, ProtocolBadge } from "./icons";
-import { focusFirstItem, menuKeyDown } from "./menuKeys";
+import { focusFirstItem, menuKeyDown, menuPoint } from "./menuKeys";
 import { MoveDialog } from "./MoveDialog";
 import { IconPicker, SessionIconGlyph } from "./sessionIcons";
 import {
@@ -19,7 +20,7 @@ import {
   normalizeFolder,
   opensTerminal,
   parentFolder,
-  targetLabel, compareSessions, orderAfterDrop } from "./sessionList";
+  targetLabel, compareSessions, orderAfterDrop, sortedByHand } from "./sessionList";
 
 const COLLAPSED_KEY = "termalith.collapsedFolders";
 const FAVORITES = "\u0000favorites";
@@ -50,6 +51,8 @@ interface Props {
   folderIcons: Map<string, SessionIcon>;
   onSetFolderIcon: (path: string, icon: SessionIcon | null) => void;
   onConnect: (s: SessionRecord) => void;
+  /** Opens several sessions at once (asks first when they are many). */
+  onOpenAll: (sessions: SessionRecord[]) => void;
   /** Opens the sessions and offers to broadcast typing to all of them. */
   onOpenAndBroadcast: (sessions: SessionRecord[]) => void;
   /** SSH sessions: a file browser tab without a shell. */
@@ -79,6 +82,9 @@ interface Props {
   /** Link lights of sessions with open tabs. */
   links?: Map<string, LinkState>;
 }
+
+/** Everything but the data: what the list asks the window to do. */
+export type SidebarHandlers = Omit<Props, "sessions" | "folders" | "folderIcons" | "links">;
 
 type MenuItem = { label: string; run: () => void; danger?: boolean; disabled?: string } | "sep";
 interface MenuState {
@@ -172,10 +178,148 @@ function FolderNameInput({
   );
 }
 
+/** Puts the label of what is dragged next to the pointer. */
+function placeGhost(el: HTMLElement, at: { x: number; y: number }) {
+  el.style.left = `${at.x + 12}px`;
+  el.style.top = `${at.y + 8}px`;
+}
+
 /** Session rows added per chunk in long lists. */
 const ROW_CHUNK = 300;
 
-export function Sidebar(p: Props) {
+/** What a session row asks the list to do; the same object on every render. */
+interface RowHandlers {
+  /** A click: selects (with Cmd/Ctrl/Shift) or connects. */
+  click: (e: React.MouseEvent, s: SessionRecord) => void;
+  keyDown: (e: React.KeyboardEvent<HTMLElement>, s: SessionRecord) => void;
+  menu: (e: React.MouseEvent, s: SessionRecord) => void;
+  dragStart: (e: React.PointerEvent, s: SessionRecord) => void;
+  showTag: (tag: string) => void;
+  toggleFavorite: (s: SessionRecord) => void;
+  openFiles: (s: SessionRecord) => void;
+  edit: (s: SessionRecord) => void;
+  /** The pointer or focus came to a row; the previous one is told to hide its buttons. */
+  activate: (setActive: (on: boolean) => void) => void;
+}
+
+/**
+ * One session. Memoized with plain values, so a change to one row (or to a
+ * tab) does not render thousands of others.
+ */
+const SessionRow = memo(function SessionRow({
+  s,
+  inFavorites,
+  jump,
+  link,
+  selected,
+  selecting,
+  dragging,
+  drop,
+  on,
+}: {
+  s: SessionRecord;
+  inFavorites: boolean;
+  /** Name of the jump host, if the session uses one. */
+  jump: string | null;
+  link: LinkState | undefined;
+  selected: boolean;
+  /** Some sessions are selected (rows then say whether they are). */
+  selecting: boolean;
+  dragging: boolean;
+  drop: "before" | "after" | null;
+  on: RowHandlers;
+}) {
+  /** Only the row under the pointer or with focus draws its action buttons. */
+  const [active, setActive] = useState(false);
+  const protocol = s.filesOnly ? "sftp" : s.mosh ? "mosh" : (s.protocol ?? "ssh");
+  const auth = authLabel(s);
+  const extras = [auth !== protocol.toUpperCase() ? auth : "", jump ? `via ${jump}` : "", s.forwardAgent ? "agent fwd" : "", s.x11Forward ? "X11" : ""].filter(Boolean);
+  return (
+    <li
+      data-row={inFavorites || s.shared ? undefined : s.id}
+      className={`session-item ${dragging ? "dragging" : ""} ${selected ? "selected" : ""} ${drop ? `drop-${drop}` : ""}`}
+      onContextMenu={(e) => on.menu(e, s)}
+      onPointerEnter={() => on.activate(setActive)}
+      onFocus={() => on.activate(setActive)}
+    >
+      <button
+        type="button"
+        className="session"
+        data-nav="session"
+        data-session-id={inFavorites ? undefined : s.id}
+        aria-pressed={selecting ? selected : undefined}
+        onClick={(e) => on.click(e, s)}
+        onKeyDown={(e) => on.keyDown(e, s)}
+        onPointerDown={inFavorites ? undefined : (e) => on.dragStart(e, s)}
+        title={`Connect to ${targetLabel(s)}`}
+        aria-label={`${s.name}, ${protocol.toUpperCase()} ${targetLabel(s)}${extras.length ? `, ${extras.join(", ")}` : ""}`}
+      >
+        {s.icon ? (
+          <span className="session-icon-box" title={protocol.toUpperCase()}>
+            <SessionIconGlyph icon={s.icon} size={18} />
+          </span>
+        ) : (
+          <ProtocolBadge protocol={protocol} />
+        )}
+        <span className="session-text">
+          <span className="session-name">
+            {s.name}
+            {s.favorite && !inFavorites && <Icon name="star" size={11} className="session-star" />}
+            {s.shared && <span className="session-shared" title="From a shared session file (read-only)">shared</span>}
+          </span>
+          <span className="session-target">
+            {targetLabel(s)}
+            {extras.length > 0 && <span className="session-extra">{extras.join(", ")}</span>}
+          </span>
+        </span>
+        {link && <LinkLight state={link} />}
+      </button>
+      {(s.tags?.length ?? 0) > 0 && (
+        <span className="session-tags">
+          {s.tags?.map((t) => (
+            <button key={t} type="button" className="tag" title={`Show sessions tagged ${t}`} onClick={() => on.showTag(t)}>
+              #{t}
+            </button>
+          ))}
+        </span>
+      )}
+      {active && (
+      <span className="row-actions">
+        <button
+          type="button"
+          className={`icon ${s.favorite ? "starred" : ""}`}
+          onClick={() => on.toggleFavorite(s)}
+          aria-label={s.favorite ? `Remove ${s.name} from favorites` : `Add ${s.name} to favorites`}
+          title={s.favorite ? "Remove from favorites" : "Add to favorites"}
+        >
+          <Icon name="star" size={14} />
+        </button>
+        {protocol === "ssh" && (
+          <button type="button" className="icon" onClick={() => on.openFiles(s)} aria-label={`Browse files on ${s.name}`} title="Browse files (SFTP)">
+            <Icon name="files" size={14} />
+          </button>
+        )}
+        {!s.shared && (
+          <button type="button" className="icon" onClick={() => on.edit(s)} aria-label={`Edit ${s.name}`} title="Edit">
+            <Icon name="edit" size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon"
+          aria-label={`More actions for ${s.name}`}
+          title="More"
+          onClick={(e) => on.menu(e, s)}
+        >
+          <Icon name="more" size={14} />
+        </button>
+      </span>
+      )}
+    </li>
+  );
+});
+
+export const Sidebar = memo(function Sidebar(p: Props) {
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -237,8 +381,8 @@ export function Sidebar(p: Props) {
   const favorites = useMemo(() => filtered.filter((s) => s.favorite), [filtered]);
   /** Session names by id, for "via <jump host>" without a search per row. */
   const nameById = useMemo(() => new Map(p.sessions.map((s) => [s.id, s.name])), [p.sessions]);
-  /** The row under the pointer or with focus: only it draws its action buttons. */
-  const [activeRow, setActiveRow] = useState<string | null>(null);
+  /** Hides the action buttons of the row that showed them last. */
+  const activeRow = useRef<((on: boolean) => void) | null>(null);
   // Long lists render in chunks, so typing and scrolling stay responsive
   // while the rest of thousands of rows is added.
   // The limit belongs to one list: a new search starts again at one chunk
@@ -285,7 +429,8 @@ export function Sidebar(p: Props) {
   const openMenu = (e: React.MouseEvent, items: MenuItem[]) => {
     e.preventDefault();
     e.stopPropagation();
-    openMenuAt(e.clientX, e.clientY, items);
+    const { x, y } = menuPoint(e);
+    openMenuAt(x, y, items);
   };
   /** Shift+F10 or the context-menu key opens the row's menu below it. */
   const menuKey = (e: React.KeyboardEvent<HTMLElement>, items: () => MenuItem[]) => {
@@ -308,7 +453,7 @@ export function Sidebar(p: Props) {
   const bulkMenu = (list: SessionRecord[]): MenuItem[] => {
     const own = list.filter((x) => !x.shared);
     return [
-      { label: `Connect all (${list.length})`, run: () => list.forEach((x) => p.onConnect(x)) },
+      { label: `Connect all (${list.length})`, run: () => p.onOpenAll(list) },
       ...(list.filter(opensTerminal).length > 1
         ? [
             {
@@ -331,6 +476,10 @@ export function Sidebar(p: Props) {
   const rowMenu = (s: SessionRecord): MenuItem[] =>
     selected.has(s.id) && selected.size > 1 ? bulkMenu(selectedSessions) : sessionMenu(s);
 
+  /** Back to sorting by name for sessions outside folders, which have no folder menu. */
+  const sortTopLevel = (): MenuItem[] =>
+    sortedByHand(p.sessions, "") ? [{ label: "Sort top level by name", run: () => p.onReorder(null, []) }] : [];
+
   const sessionMenu = (s: SessionRecord): MenuItem[] => [
     { label: "Connect", run: () => p.onConnect(s) },
     ...((s.protocol ?? "ssh") === "ssh" && !s.mosh ? [{ label: "Connect as…", run: () => p.onConnectAs(s) }] : []),
@@ -340,6 +489,7 @@ export function Sidebar(p: Props) {
     { label: s.shared ? "Duplicate as my session" : "Duplicate", run: () => p.onDuplicate(s) },
     { label: s.favorite ? "Remove from favorites" : "Add to favorites", run: () => p.onToggleFavorite(s) },
     ...(s.shared ? [] : [{ label: "Move to folder…", run: () => setMoving({ kind: "session", session: s }) }]),
+    ...(normalizeFolder(s.folder) === "" ? sortTopLevel() : []),
     ...(s.hasSavedSecret ? [{ label: "Forget saved password", run: () => p.onForgetSecret(s) }] : []),
     ...(s.shared ? [] : ["sep" as const, { label: "Delete…", run: () => p.onDelete(s), danger: true }]),
   ];
@@ -350,7 +500,7 @@ export function Sidebar(p: Props) {
       { label: "New session here…", run: () => p.onNew(node.path) },
       { label: "New subfolder", run: () => startNewFolder(node.path) },
       ...(inside.length > 0
-        ? [{ label: `Open all (${inside.length})`, run: () => inside.forEach((x) => p.onConnect(x)) }]
+        ? [{ label: `Open all (${inside.length})`, run: () => p.onOpenAll(inside) }]
         : []),
       ...(inside.filter(opensTerminal).length > 1
         ? [
@@ -362,7 +512,7 @@ export function Sidebar(p: Props) {
         : []),
       "sep",
       ...(inside.length > 0 ? [{ label: `Export folder (${inside.length})…`, run: () => p.onExportFolder(node.path) }] : []),
-      ...(node.sessions.some((x) => x.position !== null && x.position !== undefined)
+      ...(sortedByHand(p.sessions, node.path)
         ? [{ label: "Sort by name", run: () => p.onReorder(node.path, []) }]
         : []),
       { label: "Icon…", run: () => setIconFor(node.path) },
@@ -402,8 +552,15 @@ export function Sidebar(p: Props) {
   };
   /** Mirrors `drag` so pointer handlers never see a stale value. */
   const dragRef = useRef<DragState | null>(null);
+  const ghostRef = useRef<HTMLDivElement>(null);
   const updateDrag = (d: DragState | null) => {
+    const before = dragRef.current;
     dragRef.current = d;
+    if (before && d && before.target === d.target && before.row?.id === d.row?.id && before.row?.after === d.row?.after) {
+      // Same place to drop: only the label next to the pointer moves.
+      if (ghostRef.current) placeGhost(ghostRef.current, d);
+      return;
+    }
     setDrag(d);
   };
   useEffect(() => {
@@ -460,6 +617,32 @@ export function Sidebar(p: Props) {
     if (e.button !== 0 || searching) return;
     pending.current = { item, label, x: e.clientX, y: e.clientY };
   };
+  const rowHandlers = useHandlers<RowHandlers>({
+    click: (e, s) => {
+      if (suppressClick.current || pick(e, s)) return;
+      p.onConnect(s);
+    },
+    keyDown: (e, s) => {
+      if (e.key === "Escape" && selected.size > 0) {
+        e.stopPropagation();
+        setSelected(new Set());
+        return;
+      }
+      menuKey(e, () => rowMenu(s));
+    },
+    menu: (e, s) => openMenu(e, rowMenu(s)),
+    dragStart: (e, s) => dragStart(e, { kind: "session", session: s }, s.name),
+    showTag: (tag) => setQuery(`#${tag}`),
+    toggleFavorite: (s) => p.onToggleFavorite(s),
+    openFiles: (s) => p.onOpenFiles(s),
+    edit: (s) => p.onEdit(s),
+    activate: (setActive) => {
+      if (activeRow.current === setActive) return;
+      activeRow.current?.(false);
+      activeRow.current = setActive;
+      setActive(true);
+    },
+  });
   const guardClick = (run: () => void) => () => {
     if (!suppressClick.current) run();
   };
@@ -467,104 +650,19 @@ export function Sidebar(p: Props) {
   const sessionRow = (s: SessionRecord, inFavorites = false) => {
     if (drawn.n >= rowLimit) return null;
     drawn.n++;
-    const protocol = s.filesOnly ? "sftp" : s.mosh ? "mosh" : (s.protocol ?? "ssh");
-    const jump = s.jumpVia ? (nameById.get(s.jumpVia) ?? "?") : null;
-    const rowKey = `${inFavorites ? "fav-" : ""}${s.id}`;
-    const active = activeRow === rowKey;
-    const extras = [authLabel(s) && authLabel(s) !== protocol.toUpperCase() ? authLabel(s) : "", jump ? `via ${jump}` : "", s.forwardAgent ? "agent fwd" : "", s.x11Forward ? "X11" : ""].filter(Boolean);
     return (
-      <li
-        key={rowKey}
-        data-row={inFavorites || s.shared ? undefined : s.id}
-        className={`session-item ${drag?.item.kind === "session" && drag.item.session.id === s.id ? "dragging" : ""} ${selected.has(s.id) ? "selected" : ""} ${!inFavorites && drag?.row?.id === s.id ? (drag.row.after ? "drop-after" : "drop-before") : ""}`}
-        onContextMenu={(e) => openMenu(e, rowMenu(s))}
-        onPointerEnter={() => setActiveRow(rowKey)}
-        onFocus={() => setActiveRow(rowKey)}
-      >
-        <button
-          type="button"
-          className="session"
-          data-nav="session"
-          data-session-id={inFavorites ? undefined : s.id}
-          aria-pressed={selected.size > 0 ? selected.has(s.id) : undefined}
-          onClick={(e) => {
-            if (suppressClick.current || pick(e, s)) return;
-            p.onConnect(s);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && selected.size > 0) {
-              e.stopPropagation();
-              setSelected(new Set());
-              return;
-            }
-            menuKey(e, () => rowMenu(s));
-          }}
-          onPointerDown={inFavorites ? undefined : (e) => dragStart(e, { kind: "session", session: s }, s.name)}
-          title={`Connect to ${targetLabel(s)}`}
-          aria-label={`${s.name}, ${protocol.toUpperCase()} ${targetLabel(s)}${extras.length ? `, ${extras.join(", ")}` : ""}`}
-        >
-          {s.icon ? (
-            <span className="session-icon-box" title={protocol.toUpperCase()}>
-              <SessionIconGlyph icon={s.icon} size={18} />
-            </span>
-          ) : (
-            <ProtocolBadge protocol={protocol} />
-          )}
-          <span className="session-text">
-            <span className="session-name">
-              {s.name}
-              {s.favorite && !inFavorites && <Icon name="star" size={11} className="session-star" />}
-              {s.shared && <span className="session-shared" title="From a shared session file (read-only)">shared</span>}
-            </span>
-            <span className="session-target">
-              {targetLabel(s)}
-              {extras.length > 0 && <span className="session-extra">{extras.join(", ")}</span>}
-            </span>
-          </span>
-          {p.links?.get(s.id) && <LinkLight state={p.links.get(s.id) as LinkState} />}
-        </button>
-        {(s.tags?.length ?? 0) > 0 && (
-          <span className="session-tags">
-            {s.tags?.map((t) => (
-              <button key={t} type="button" className="tag" title={`Show sessions tagged ${t}`} onClick={() => setQuery(`#${t}`)}>
-                #{t}
-              </button>
-            ))}
-          </span>
-        )}
-        {active && (
-        <span className="row-actions">
-          <button
-            type="button"
-            className={`icon ${s.favorite ? "starred" : ""}`}
-            onClick={() => p.onToggleFavorite(s)}
-            aria-label={s.favorite ? `Remove ${s.name} from favorites` : `Add ${s.name} to favorites`}
-            title={s.favorite ? "Remove from favorites" : "Add to favorites"}
-          >
-            <Icon name="star" size={14} />
-          </button>
-          {protocol === "ssh" && (
-            <button type="button" className="icon" onClick={() => p.onOpenFiles(s)} aria-label={`Browse files on ${s.name}`} title="Browse files (SFTP)">
-              <Icon name="files" size={14} />
-            </button>
-          )}
-          {!s.shared && (
-            <button type="button" className="icon" onClick={() => p.onEdit(s)} aria-label={`Edit ${s.name}`} title="Edit">
-              <Icon name="edit" size={14} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon"
-            aria-label={`More actions for ${s.name}`}
-            title="More"
-            onClick={(e) => openMenu(e, rowMenu(s))}
-          >
-            <Icon name="more" size={14} />
-          </button>
-        </span>
-        )}
-      </li>
+      <SessionRow
+        key={`${inFavorites ? "fav-" : ""}${s.id}`}
+        s={s}
+        inFavorites={inFavorites}
+        jump={s.jumpVia ? (nameById.get(s.jumpVia) ?? "?") : null}
+        link={p.links?.get(s.id)}
+        selected={selected.has(s.id)}
+        selecting={selected.size > 0}
+        dragging={drag?.item.kind === "session" && drag.item.session.id === s.id}
+        drop={!inFavorites && drag?.row?.id === s.id ? (drag.row.after ? "after" : "before") : null}
+        on={rowHandlers}
+      />
     );
   };
 
@@ -751,6 +849,7 @@ export function Sidebar(p: Props) {
           openMenu(e, [
             { label: "New session…", run: () => p.onNew() },
             { label: "New folder", run: () => startNewFolder("") },
+            ...sortTopLevel(),
           ])
         }
       >
@@ -832,7 +931,7 @@ export function Sidebar(p: Props) {
         />
       )}
       {drag && (
-        <div className="drag-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }} aria-hidden="true">
+        <div ref={ghostRef} className="drag-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }} aria-hidden="true">
           {drag.item.kind === "folder" ? <Icon name="folder" size={13} /> : <ProtocolBadge protocol={drag.item.session.filesOnly ? "sftp" : (drag.item.session.protocol ?? "ssh")} />}
           {drag.label}
           <span className="drag-hint">
@@ -842,7 +941,7 @@ export function Sidebar(p: Props) {
       )}
     </aside>
   );
-}
+});
 
 function FolderIconDialog({
   name,

@@ -37,7 +37,7 @@ export function ImportDialog({ onDone, onCancel }: Props) {
     setBusy(true);
     try {
       const r = await sshConfigImport([...selected]);
-      const parts = [`Imported ${r.created.length} session(s)`];
+      const parts = [`Imported ${r.created.length} session${r.created.length === 1 ? "" : "s"}`];
       if (r.skipped.length) parts.push(`skipped ${r.skipped.length} that already exist (${r.skipped.join(", ")})`);
       if (r.unresolvedJumps.length) parts.push(`jump host not found for ${r.unresolvedJumps.join(", ")}`);
       onDone(parts.join("; ") + ".");
@@ -50,6 +50,7 @@ export function ImportDialog({ onDone, onCancel }: Props) {
   return (
     <Dialog
       title="Import from ~/.ssh/config"
+      className="dialog-long"
       onCancel={onCancel}
       actions={
         <>

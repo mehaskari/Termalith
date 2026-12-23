@@ -1,12 +1,17 @@
 //! Saved-session IPC. Records never carry secrets to the frontend; only a
 //! `hasSavedSecret` flag.
 
-use app_core::{ImportCandidate, ImportReport, SessionId, SessionInput, SessionRecord};
+use std::path::Path;
+use std::sync::Arc;
+
+use app_core::{
+    ImportCandidate, ImportReport, SessionId, SessionInput, SessionRecord, SessionStore,
+};
 use serde::Serialize;
 use tauri::State;
 use zeroize::Zeroizing;
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -43,8 +48,8 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
     }
 }
 
-fn read_ssh_config(state: &AppState) -> Result<Vec<ImportCandidate>, IpcError> {
-    let Some(home) = state.home_dir.as_ref() else {
+fn read_ssh_config(home: Option<&Path>) -> Result<Vec<ImportCandidate>, IpcError> {
+    let Some(home) = home else {
         return Ok(Vec::new());
     };
     let text = match std::fs::read_to_string(home.join(".ssh").join("config")) {
@@ -64,22 +69,26 @@ fn read_ssh_config(state: &AppState) -> Result<Vec<ImportCandidate>, IpcError> {
 
 /// Sessions that would be imported from `~/.ssh/config` (nothing is saved).
 #[tauri::command]
-pub fn ssh_config_preview(state: State<'_, AppState>) -> Result<Vec<ImportCandidate>, IpcError> {
-    read_ssh_config(&state)
+pub async fn ssh_config_preview(
+    state: State<'_, AppState>,
+) -> Result<Vec<ImportCandidate>, IpcError> {
+    let home = state.home_dir.clone();
+    off_main_thread(move || read_ssh_config(home.as_deref())).await
 }
 
 /// Imports the selected aliases; existing session names are skipped.
 #[tauri::command]
-pub fn ssh_config_import(
+pub async fn ssh_config_import(
     state: State<'_, AppState>,
     aliases: Vec<String>,
 ) -> Result<ImportReport, IpcError> {
-    let candidates = read_ssh_config(&state)?;
-    Ok(app_core::import_candidates(
-        &state.connector.sessions,
-        &candidates,
-        &aliases,
-    )?)
+    let home = state.home_dir.clone();
+    let store = Arc::clone(&state.connector.sessions);
+    off_main_thread(move || {
+        let candidates = read_ssh_config(home.as_deref())?;
+        Ok(app_core::import_candidates(&store, &candidates, &aliases)?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -326,17 +335,27 @@ pub struct ExportResult {
 /// Exports all sessions, or those in `folder` and its subfolders (no
 /// secrets), and saves a copy in Downloads.
 #[tauri::command]
-pub fn sessions_export(
+pub async fn sessions_export(
     state: State<'_, AppState>,
     folder: Option<String>,
 ) -> Result<ExportResult, IpcError> {
+    let store = Arc::clone(&state.connector.sessions);
+    let downloads = state.downloads_dir.clone();
+    off_main_thread(move || export(&store, &downloads, folder)).await
+}
+
+fn export(
+    store: &SessionStore,
+    downloads: &Path,
+    folder: Option<String>,
+) -> Result<ExportResult, IpcError> {
     let folder = folder.filter(|f| !f.trim().is_empty());
-    let json = app_core::export_sessions_in(&state.connector.sessions, folder.as_deref())?;
+    let json = app_core::export_sessions_in(store, folder.as_deref())?;
     let file = match &folder {
         Some(f) => format!("termalith-{}.json", file_safe(f)),
         None => "termalith-sessions.json".to_owned(),
     };
-    let dest = app_core::unique_destination(&state.downloads_dir, &file);
+    let dest = app_core::unique_destination(downloads, &file);
     let saved_to = std::fs::write(&dest, &json)
         .ok()
         .map(|()| dest.to_string_lossy().into_owned());
@@ -365,7 +384,15 @@ fn file_safe(folder: &str) -> String {
 
 /// Imports sessions from pasted export JSON.
 #[tauri::command]
-pub fn sessions_import(state: State<'_, AppState>, json: String) -> Result<ImportReport, IpcError> {
+pub async fn sessions_import(
+    state: State<'_, AppState>,
+    json: String,
+) -> Result<ImportReport, IpcError> {
+    let store = Arc::clone(&state.connector.sessions);
+    off_main_thread(move || import(&store, &json)).await
+}
+
+fn import(store: &SessionStore, json: &str) -> Result<ImportReport, IpcError> {
     if json.len() > app_core::MAX_IMPORT_BYTES {
         return Err(IpcError::coded(
             "invalid",
@@ -374,22 +401,16 @@ pub fn sessions_import(state: State<'_, AppState>, json: String) -> Result<Impor
     }
     // The same box accepts a Termalith export, a MobaXterm .mxtsessions
     // file, a PuTTY registry export or a FileZilla Site Manager file.
-    if app_core::is_putty_reg(&json) {
-        return Ok(app_core::import_putty(&state.connector.sessions, &json)?);
+    if app_core::is_putty_reg(json) {
+        return Ok(app_core::import_putty(store, json)?);
     }
-    if app_core::is_filezilla(&json) {
-        return Ok(app_core::import_filezilla(
-            &state.connector.sessions,
-            &json,
-        )?);
+    if app_core::is_filezilla(json) {
+        return Ok(app_core::import_filezilla(store, json)?);
     }
-    if app_core::is_mobaxterm(&json) {
-        return Ok(app_core::import_mobaxterm(
-            &state.connector.sessions,
-            &json,
-        )?);
+    if app_core::is_mobaxterm(json) {
+        return Ok(app_core::import_mobaxterm(store, json)?);
     }
-    Ok(app_core::import_sessions(&state.connector.sessions, &json)?)
+    Ok(app_core::import_sessions(store, json)?)
 }
 
 #[tauri::command]
@@ -488,8 +509,9 @@ pub async fn master_disable(state: State<'_, AppState>, password: String) -> Res
 /// Forgotten master password: deletes every saved password and the master
 /// password itself.
 #[tauri::command]
-pub fn master_reset(state: State<'_, AppState>) -> Result<(), IpcError> {
-    Ok(state.master.reset()?)
+pub async fn master_reset(state: State<'_, AppState>) -> Result<(), IpcError> {
+    let master = Arc::clone(&state.master);
+    off_main_thread(move || Ok(master.reset()?)).await
 }
 
 /// Shared credentials (ADR-048), without passwords.

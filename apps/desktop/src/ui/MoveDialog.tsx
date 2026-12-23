@@ -34,7 +34,7 @@ export function MoveDialog({ what, targets, onMove, onCancel }: Props) {
         <div className="form-grid">
           <label className="span-2">
             Move {what} to
-          <select value={target} onChange={(e) => setTarget(e.target.value)} autoFocus>
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
             {targets.map((t) => (
               <option key={t} value={t}>
                 {t === "" ? "Top level" : t.split("/").join(" / ")}

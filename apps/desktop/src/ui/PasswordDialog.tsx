@@ -51,7 +51,7 @@ export function PasswordDialog({ target, kind, canSave, retry, onSubmit, onCance
         </p>
         <input
           type="password"
-          autoFocus
+          data-autofocus=""
           autoComplete="off"
           value={password}
           onChange={(e) => setPassword(e.target.value)}

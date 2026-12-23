@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { type SerialConfig, type SerialPortInfo, isIpcError, serialPorts } from "../terminal/api";
+import { RefreshCw } from "lucide-react";
 import { Dialog } from "./Dialog";
 
 const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
@@ -57,18 +58,19 @@ export function SerialDialog({ onOpen, onCancel }: Props) {
       }
     >
       <form id="serial-form" className="form-grid" onSubmit={submit}>
-        <label className="span-2">
-          Port
+        <div className="span-2 field">
+          <label htmlFor="serial-port">Port</label>
           <span className="row">
             <input
+              id="serial-port"
               list="serial-ports"
               value={c.path}
               placeholder={ports?.length === 0 ? "No ports found; type a device path" : "/dev/ttyUSB0 or COM3"}
               spellCheck={false}
               onChange={(e) => set({ path: e.target.value })}
             />
-            <button type="button" onClick={refresh} title="Rescan ports">
-              ⟳
+            <button type="button" onClick={refresh} title="Look for ports again" aria-label="Look for ports again">
+              <RefreshCw size={14} aria-hidden="true" />
             </button>
           </span>
           <datalist id="serial-ports">
@@ -78,7 +80,7 @@ export function SerialDialog({ onOpen, onCancel }: Props) {
               </option>
             ))}
           </datalist>
-        </label>
+        </div>
         <label>
           Baud rate
           <select value={c.baudRate} onChange={(e) => set({ baudRate: Number(e.target.value) })}>

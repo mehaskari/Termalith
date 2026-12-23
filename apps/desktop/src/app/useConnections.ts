@@ -311,7 +311,7 @@ export function useConnections(deps: {
             if (client === null) {
               notify(
                 `No ${protocol.toUpperCase()} client is installed, so ${s.name} opens inside Termalith. ` +
-                  "Settings → Show RDP and VNC sessions inside Termalith makes this the default.",
+                  "Settings → Connections → “Show RDP and VNC inside Termalith” makes this the default.",
               );
               embedded();
               return;

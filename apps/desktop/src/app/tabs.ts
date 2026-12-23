@@ -39,12 +39,76 @@ export function linkState(
   return t.terminalId === undefined ? "wait" : "up";
 }
 
+/** A Mosh session: its client runs in a local terminal, but it is a connection to a saved session. */
+export function isMosh(t: Pick<Tab, "kind" | "sessionId">): boolean {
+  return t.kind === "local" && t.sessionId !== undefined;
+}
+
 /** Whether closing `t` should ask first: the setting is on and a remote connection is open. */
 export function needsCloseConfirm(
-  t: Pick<Tab, "kind" | "terminalId" | "ended" | "reconnectAt" | "desktop" | "desktopError">,
+  t: Pick<Tab, "kind" | "terminalId" | "ended" | "reconnectAt" | "desktop" | "desktopError" | "sessionId">,
   confirmClose: boolean,
 ): boolean {
-  return confirmClose && t.kind !== "local" && linkState(t) === "up";
+  return confirmClose && (t.kind !== "local" || isMosh(t)) && linkState(t) === "up";
+}
+
+/**
+ * What "Close others" does: the tabs it closes, those it keeps because of
+ * unsaved changes, and how many connections it would end (asked about
+ * first, when the setting says so).
+ */
+export function closeOthersPlan(
+  tabs: Tab[],
+  keep: number,
+  confirmClose: boolean,
+): { close: Tab[]; unsaved: Tab[]; connected: number } {
+  const others = tabs.filter((t) => t.key !== keep);
+  const close = others.filter((t) => !t.dirty);
+  return {
+    close,
+    unsaved: others.filter((t) => t.dirty),
+    connected: close.filter((t) => needsCloseConfirm(t, confirmClose)).length,
+  };
+}
+
+/**
+ * What "Duplicate" opens for a tab: another local shell, a new connection to
+ * the same session (SSH and Mosh), or nothing.
+ */
+export function duplicateKind(t: Pick<Tab, "kind" | "sessionId" | "reconnect">): "shell" | "session" | null {
+  if (t.kind === "local" && !isMosh(t)) return "shell";
+  return (isMosh(t) || t.kind === "ssh") && t.reconnect ? "session" : null;
+}
+
+/**
+ * What a new split pane runs: a shell on the same SSH connection or a local
+ * shell; for Mosh the session again, as Mosh cannot share a connection.
+ */
+export function splitOpener(t: Pick<Tab, "kind" | "sessionId" | "open">, source: TerminalId): Opener {
+  return isMosh(t) ? t.open : splitTerminal(source);
+}
+
+/** `tabs` with `patch` applied to tab `key`; the same array when nothing changes, so nothing renders. */
+export function patched(tabs: Tab[], key: number, patch: Partial<Tab>): Tab[] {
+  const t = tabs.find((x) => x.key === key);
+  if (!t || (Object.keys(patch) as (keyof Tab)[]).every((k) => Object.is(t[k], patch[k]))) return tabs;
+  return tabs.map((x) => (x === t ? { ...x, ...patch } : x));
+}
+
+/**
+ * Puts the tabs numbered `first` up to (not including) `end` in the place of
+ * tab `old`, which goes: a reconnected tab keeps its place. By number, as
+ * several tabs can reconnect at once, before any of them is drawn.
+ */
+export function replaceTab(tabs: Tab[], old: number, first: number, end: number): Tab[] {
+  const isNew = (t: Tab) => t.key >= first && t.key < end;
+  const added = tabs.filter(isNew);
+  return tabs.filter((t) => !isNew(t)).flatMap((t) => (t.key === old ? added : [t]));
+}
+
+/** The tab in front after `old` reconnected as `now`; unless `show`, the one in use stays. */
+export function frontAfterReconnect(inUse: number | null, old: number, now: number, show: boolean): number | null {
+  return show || inUse === old || inUse === null ? now : inUse;
 }
 
 /** The best link state of each saved session that has open tabs. */
@@ -58,6 +122,11 @@ export function sessionLinks(tabs: Tab[]): Map<string, LinkState> {
     if (!prev || rank[state] > rank[prev]) out.set(t.sessionId, state);
   }
   return out;
+}
+
+/** Whether two maps of link lights show the same. */
+export function sameLinks(a: Map<string, LinkState>, b: Map<string, LinkState>): boolean {
+  return a.size === b.size && [...a].every(([id, state]) => b.get(id) === state);
 }
 
 /** Panes in a tab split as a grid, the first terminal included. */
@@ -125,6 +194,8 @@ export function useTabs() {
   const [active, setActive] = useState<number | null>(null);
   const tabsRef = useRef<Tab[]>([]);
   tabsRef.current = tabs;
+  const activeRef = useRef<number | null>(null);
+  activeRef.current = active;
   const nextKey = useRef(1);
 
   const addTab = useCallback((title: string, kind: Tab["kind"], open: Opener) => {
@@ -135,11 +206,11 @@ export function useTabs() {
   }, []);
 
   const renameTab = useCallback((key: number, title: string) => {
-    setTabs((t) => t.map((x) => (x.key === key ? { ...x, title } : x)));
+    setTabs((t) => patched(t, key, { title }));
   }, []);
 
   const patchTab = useCallback((key: number, patch: Partial<Tab>) => {
-    setTabs((t) => t.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+    setTabs((t) => patched(t, key, patch));
   }, []);
 
   const splitTab = useCallback((tab: Tab, direction: Tab["direction"]) => {
@@ -147,7 +218,7 @@ export function useTabs() {
     const source = tab.terminalId;
     // A grid fills up to four panes; a row or column adds one.
     const added = direction === "grid" ? Math.max(0, GRID_PANES - 1 - tab.splits.length) : 1;
-    const panes = Array.from({ length: added }, () => ({ key: nextKey.current++, open: splitTerminal(source) }));
+    const panes = Array.from({ length: added }, () => ({ key: nextKey.current++, open: splitOpener(tab, source) }));
     setTabs((t) =>
       t.map((x) => (x.key === tab.key ? { ...x, direction, splits: [...x.splits, ...panes] } : x)),
     );
@@ -168,5 +239,29 @@ export function useTabs() {
     });
   }, []);
 
-  return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab };
+  /**
+   * Closes a tab and opens its connection again in the same place. Unless
+   * `show`, the tab in use stays in front: an automatic reconnect must not
+   * send what is being typed to another server.
+   */
+  const reconnectTab = useCallback(
+    (t: Tab, show: boolean) => {
+      if (!t.reconnect) return;
+      const first = nextKey.current;
+      const inUse = activeRef.current;
+      t.reconnect();
+      const end = nextKey.current;
+      if (end === first) {
+        closeTab(t.key);
+        return;
+      }
+      setTabs((ts) => replaceTab(ts, t.key, first, end));
+      // Written now: the next tab to reconnect may come before a render.
+      activeRef.current = frontAfterReconnect(inUse, t.key, end - 1, show);
+      setActive(activeRef.current);
+    },
+    [closeTab],
+  );
+
+  return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab, reconnectTab };
 }

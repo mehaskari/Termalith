@@ -113,6 +113,9 @@ as text: Enter is `\r`, Tab `\t`, Escape `\e`, a backslash `\\`.
   *Find…*, *Copy all output*, *Save output to file* and *Clear scrollback*.
   With *Right-click pastes* on in [Settings](settings.md), a right-click
   pastes and <kbd>Shift</kbd>+right-click opens the menu.
+
+    ![The terminal's right-click menu](../assets/screenshots/terminal-menu.png)
+
 - <kbd>Cmd</kbd>+<kbd>F</kbd> (macOS) or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>
   finds text in the scrollback.
 - Copy and paste: <kbd>Cmd</kbd>+<kbd>C</kbd>/<kbd>V</kbd> (macOS) or
@@ -124,8 +127,9 @@ as text: Enter is `\r`, Tab `\t`, Escape `\e`, a backslash `\\`.
   shows the text and why it asks; **Paste** or **Cancel**. Invisible
   characters appear as `⟨U+200B⟩`. *Settings → Terminal → Warn before risky
   pastes* turns this off.
-- <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+click opens an `http(s)` link in your
-  browser.
+- Hold <kbd>Cmd</kbd> (macOS) or <kbd>Ctrl</kbd> and click a link to open it
+  in your browser (`http` and `https` only). Pointing at a link shows the
+  address it really leads to, which can differ from its text.
 
 ## Colors, fonts and keyword colors
 
@@ -136,6 +140,7 @@ as text: Enter is `\r`, Tab `\t`, Escape `\e`, a backslash `\\`.
   *warning* and *ok* in color. Add your own under *Red words*, *Yellow
   words* and *Green words*, for example `err-disabled, down` and `up` for
   switch port states. Words match whole, so `up` does not color `update`.
+  The newest 1,000 colored words of a terminal are kept.
   Only the display changes: copied text and logs stay as they were, and
   full-screen programs are left alone.
 

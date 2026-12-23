@@ -57,9 +57,10 @@ export function KeysDialog({ targets, onClose }: Props) {
   return (
     <Dialog
       title="SSH keys"
+      className="dialog-long"
       onCancel={onClose}
       actions={
-        <button type="button" onClick={onClose}>
+        <button type="button" className={showGen ? undefined : "primary"} onClick={onClose}>
           Close
         </button>
       }
@@ -100,7 +101,7 @@ export function KeysDialog({ targets, onClose }: Props) {
                     <button type="button" onClick={() => void copy(k)}>
                       Copy public key
                     </button>
-                    <button type="button" disabled={target === ""} onClick={() => void install(k)}>
+                    <button type="button" disabled={target === ""} title={target === "" ? "Connect an SSH tab first" : undefined} onClick={() => void install(k)}>
                       Install on server
                     </button>
                   </div>
@@ -165,7 +166,7 @@ function GenerateForm(props: { taken: string[]; onDone: (k: KeyView) => void; on
     <form className="form-grid key-gen" onSubmit={submit}>
       <label className="span-2">
         File name in ~/.ssh
-        <input value={name} spellCheck={false} autoCapitalize="off" onChange={(e) => setName(e.target.value)} />
+        <input autoFocus value={name} spellCheck={false} autoCapitalize="off" onChange={(e) => setName(e.target.value)} />
       </label>
       <label className="span-2">
         Comment
@@ -185,6 +186,11 @@ function GenerateForm(props: { taken: string[]; onDone: (k: KeyView) => void; on
           onChange={(e) => setAgain(e.target.value)}
         />
       </label>
+      {mismatch && again && (
+        <p className="form-error span-2" role="alert">
+          The two passphrases differ.
+        </p>
+      )}
       <p className="hint span-2">
         Ed25519. Leave the passphrase empty for an unencrypted key (anyone who gets the file can use it).
       </p>

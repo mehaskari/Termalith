@@ -13,10 +13,10 @@ use credential_store::{CredentialRef, MemorySecretStore, SecretError, SecretStor
 use protocol_ssh::FileKnownHosts;
 use zeroize::Zeroizing;
 
-/// Refuses to save, like a locked keychain.
-struct ReadOnlyStore;
+/// Neither saves nor deletes, like a locked keychain.
+struct UnavailableStore;
 
-impl SecretStore for ReadOnlyStore {
+impl SecretStore for UnavailableStore {
     fn put(&self, _: &CredentialRef, _: &[u8]) -> Result<(), SecretError> {
         Err(SecretError::Unavailable("locked".into()))
     }
@@ -24,7 +24,7 @@ impl SecretStore for ReadOnlyStore {
         Ok(None)
     }
     fn delete(&self, _: &CredentialRef) -> Result<(), SecretError> {
-        Ok(())
+        Err(SecretError::Unavailable("locked".into()))
     }
 }
 
@@ -176,7 +176,7 @@ async fn a_key_keeps_its_own_passphrase_next_to_a_credential() {
 
 #[tokio::test]
 async fn a_credential_that_could_not_be_saved_can_be_saved_again() {
-    let (c, _dir) = connector(Arc::new(ReadOnlyStore));
+    let (c, _dir) = connector(Arc::new(UnavailableStore));
     let save = |password| c.save_credential(None, "switches", "netops", password, false);
     assert!(save(Some(secret())).await.is_err());
     assert!(c.sessions.list_credentials().unwrap().is_empty());

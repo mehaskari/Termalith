@@ -346,12 +346,13 @@ mod tests {
     async fn shared_credentials_are_sealed_and_survive_turning_it_off() {
         let (m, os, _) = rig();
         let master = random_password();
-        let before = shared(&m, "before", b"first secret");
+        let (first, second) = (random_password(), random_password());
+        let before = shared(&m, "before", first.as_bytes());
         m.enable(pw(&master)).await.unwrap();
         assert!(credential_store::is_sealed(
             &os.get(&before).unwrap().unwrap()
         ));
-        let during = shared(&m, "during", b"second secret");
+        let during = shared(&m, "during", second.as_bytes());
         assert!(credential_store::is_sealed(
             &os.get(&during).unwrap().unwrap()
         ));
@@ -359,8 +360,14 @@ mod tests {
         assert!(m.vault.get(&before).is_err(), "needs the master password");
 
         m.disable(pw(&master)).await.unwrap();
-        assert_eq!(&**os.get(&before).unwrap().unwrap(), b"first secret");
-        assert_eq!(&**os.get(&during).unwrap().unwrap(), b"second secret");
+        assert_eq!(
+            os.get(&before).unwrap().unwrap().as_slice(),
+            first.as_bytes()
+        );
+        assert_eq!(
+            os.get(&during).unwrap().unwrap().as_slice(),
+            second.as_bytes()
+        );
     }
 
     #[tokio::test]
@@ -368,19 +375,23 @@ mod tests {
         let (m, os, _) = rig();
         let master = random_password();
         m.enable(pw(&master)).await.unwrap();
-        let r = shared(&m, "left plain", b"secret");
-        os.put(&r, b"secret").unwrap();
+        let secret = random_password();
+        let r = shared(&m, "left plain", secret.as_bytes());
+        os.put(&r, secret.as_bytes()).unwrap();
         m.lock();
         m.unlock(pw(&master)).await.unwrap();
         assert!(credential_store::is_sealed(&os.get(&r).unwrap().unwrap()));
-        assert_eq!(&**m.vault.get(&r).unwrap().unwrap(), b"secret");
+        assert_eq!(
+            m.vault.get(&r).unwrap().unwrap().as_slice(),
+            secret.as_bytes()
+        );
     }
 
     #[tokio::test]
     async fn reset_keeps_shared_credentials_without_their_passwords() {
         let (m, os, _) = rig();
         m.enable(pw(&random_password())).await.unwrap();
-        let r = shared(&m, "switches", b"secret");
+        let r = shared(&m, "switches", random_password().as_bytes());
         m.lock();
         m.reset().unwrap();
         assert!(os.get(&r).unwrap().is_none());

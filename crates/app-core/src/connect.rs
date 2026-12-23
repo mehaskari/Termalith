@@ -435,9 +435,15 @@ impl Connector {
         user: &str,
         password_login: bool,
     ) -> Result<(), AppError> {
+        let old = self.sessions.get(id)?.credential;
         self.sessions.set_username(id, user)?;
-        if password_login {
-            self.forget_secret(id).await?;
+        if let Some(old) = old
+            && password_login
+        {
+            // Unlinked first: even if deleting fails, the old user's
+            // password must not be tried for the new one.
+            self.sessions.set_credential(id, None)?;
+            let _ = self.delete_secret(old).await;
         }
         Ok(())
     }
@@ -803,4 +809,61 @@ async fn local_x11() -> Result<protocol_ssh::X11Forward, AppError> {
         screen,
         cookie,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use credential_store::{MemorySecretStore, SecretError};
+
+    /// Deleting fails, like in a keychain that is locked meanwhile.
+    #[derive(Default)]
+    struct NoDelete(MemorySecretStore);
+
+    impl SecretStore for NoDelete {
+        fn put(&self, r: &CredentialRef, secret: &[u8]) -> Result<(), SecretError> {
+            self.0.put(r, secret)
+        }
+        fn get(&self, r: &CredentialRef) -> Result<Option<Zeroizing<Vec<u8>>>, SecretError> {
+            self.0.get(r)
+        }
+        fn delete(&self, _: &CredentialRef) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable("locked".into()))
+        }
+    }
+
+    /// A server that accepts passwords is not available to the tests, so
+    /// this checks the step after such a login ("Save as this session's
+    /// user name") on its own.
+    #[tokio::test]
+    async fn the_old_users_password_is_not_kept_for_the_new_user() {
+        for secrets in [
+            Arc::new(MemorySecretStore::default()) as Arc<dyn SecretStore>,
+            Arc::new(NoDelete::default()),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let c = Connector {
+                sessions: Arc::new(SessionStore::open_in_memory().unwrap()),
+                secrets,
+                known_hosts: Arc::new(protocol_ssh::FileKnownHosts::new(dir.path().join("k"))),
+                broker: Arc::new(PromptBroker::new(|_| {}, Duration::from_secs(1))),
+                timeout: Duration::from_secs(1),
+                agent: None,
+                kbd: None,
+            };
+            let input: SessionInput = serde_json::from_value(serde_json::json!({
+                "name": "sw", "host": "127.0.0.1", "port": 9, "username": "old",
+                "auth": { "kind": "password" }, "folder": null,
+            }))
+            .unwrap();
+            let id = c.sessions.create(&input).unwrap().id;
+            let typed = Zeroizing::new(format!("p-{}", std::process::id()));
+            assert_eq!(c.remember(&id, None, Some(typed), true).await, None);
+
+            c.keep_user(&id, "new", true).await.unwrap();
+            let rec = c.sessions.get(&id).unwrap();
+            assert_eq!(rec.input.username, "new");
+            assert!(rec.credential.is_none(), "the old password is unlinked");
+        }
+    }
 }

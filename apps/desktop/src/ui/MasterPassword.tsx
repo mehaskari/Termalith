@@ -30,20 +30,28 @@ function ForgotPassword({ onDone }: { onDone: (reset: boolean) => void }) {
       </button>
     );
   return (
-    <div className="pane-warning">
-      It cannot be recovered. Resetting deletes every saved password and the master password; you then
-      enter server passwords again.
-      <button
-        type="button"
-        className="danger"
-        onClick={() => masterReset().then(() => onDone(true), (e) => setError(message(e)))}
-      >
-        Delete saved passwords
-      </button>
-      <button type="button" onClick={() => setAsking(false)}>
-        Cancel
-      </button>
-      {error && <span role="alert"> {error}</span>}
+    <div className="forgot-password">
+      <p>
+        It cannot be recovered. Resetting deletes every saved password and the master password; you then enter
+        server passwords again.
+      </p>
+      <div className="row">
+        <button type="button" onClick={() => setAsking(false)}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => masterReset().then(() => onDone(true), (e) => setError(message(e)))}
+        >
+          Delete saved passwords
+        </button>
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -56,6 +64,8 @@ export function UnlockDialog({ onClose, onReset }: { onClose: () => void; onRese
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    // Inside Settings, unlocking must not submit the settings form as well.
+    e.stopPropagation();
     setBusy(true);
     setError(null);
     try {
@@ -154,6 +164,9 @@ export function MasterPasswordSettings({
       : needsNew && next !== confirm
         ? "The two passwords differ."
         : null;
+  // "Differ" only once the second one is being typed.
+  const shownProblem = needsNew && next && (confirm || next.length < MIN_LENGTH) ? problem : null;
+  const ready = !busy && !(needsNew && problem) && (mode === "set" || current !== "");
 
   async function run() {
     setBusy(true);
@@ -216,7 +229,15 @@ export function MasterPasswordSettings({
         </div>
       )}
       {mode !== "idle" && (
-        <div className="form-grid">
+        <div
+          className="form-grid"
+          onKeyDown={(e) => {
+            // Enter here means Set, Change or Turn off, not Save in Settings.
+            if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+            e.preventDefault();
+            if (ready) void run();
+          }}
+        >
           {(mode === "change" || mode === "off") && (
             <label className="span-2">
               Current master password
@@ -241,9 +262,9 @@ export function MasterPasswordSettings({
               again.
             </p>
           )}
-          {(error || (needsNew && next && problem)) && (
+          {(error || shownProblem) && (
             <p className="form-error span-2" role="alert">
-              {error ?? problem}
+              {error ?? shownProblem}
             </p>
           )}
           <div className="pane-actions span-2">
@@ -253,7 +274,7 @@ export function MasterPasswordSettings({
             <button
               type="button"
               className="primary"
-              disabled={busy || (needsNew && !!problem) || ((mode === "change" || mode === "off") && !current)}
+              disabled={!ready}
               onClick={() => void run()}
             >
               {mode === "set" ? "Set" : mode === "change" ? "Change" : "Turn off"}

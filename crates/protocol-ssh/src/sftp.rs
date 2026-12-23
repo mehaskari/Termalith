@@ -33,25 +33,29 @@ impl Default for TransferOptions {
     }
 }
 
-/// Requests under way at once, per file. Without this a transfer waits a
-/// whole round trip for every packet and is slow on distant servers.
-///
-/// Reads are up to 255 KiB each: 8 fill the SSH channel's window (2 MiB),
-/// more would only queue. Writes are 32 KiB each.
-const READS_AHEAD: usize = 8;
-const WRITES_AHEAD: usize = 64;
+/// Writes (32 KiB each) under way at once, per file, on a connection that
+/// also carries a terminal. Everything queued goes out before the next key
+/// press, so more makes typing lag during an upload on a slow line.
+const WRITES_AHEAD: usize = 16;
+/// The same on a connection only for files. More writes under way make
+/// uploads to distant servers faster: otherwise each one waits for answers.
+const WRITES_AHEAD_FILES_ONLY: usize = 64;
 
 /// How long one request may stay unanswered. All requests of a connection
-/// share the line and the time counts from when a request is queued, so this
-/// has to cover everything queued before it: 6 MiB for three transfers. (The
-/// default of 10 seconds made transfers fail on slow lines.) A dead
-/// connection is found sooner, by the SSH keepalive.
+/// share the line, and the time counts from when a request is queued: behind
+/// up to 4 MiB of the same file, so a transfer needs a share of the line of
+/// at least 35 KiB/s. (With the default of 10 seconds it was over 400 KiB/s,
+/// and transfers on slow lines failed.) A dead connection is found by the
+/// SSH keepalive, if that is on.
 const REQUEST_TIMEOUT_SECS: u64 = 120;
 
-pub(crate) fn sftp_config() -> russh_sftp::client::Config {
+pub(crate) fn sftp_config(files_only: bool) -> russh_sftp::client::Config {
     russh_sftp::client::Config {
-        max_concurrent_reads: READS_AHEAD,
-        max_concurrent_writes: WRITES_AHEAD,
+        max_concurrent_writes: if files_only {
+            WRITES_AHEAD_FILES_ONLY
+        } else {
+            WRITES_AHEAD
+        },
         request_timeout_secs: REQUEST_TIMEOUT_SECS,
         ..Default::default()
     }
@@ -737,7 +741,7 @@ mod tests {
             reads: Arc::clone(&reads),
         };
         russh_sftp::server::run(theirs, server).await;
-        let session = SftpSession::new_with_config(ours, sftp_config())
+        let session = SftpSession::new_with_config(ours, sftp_config(true))
             .await
             .unwrap();
         let sftp = SftpClient::new(session);
@@ -776,7 +780,7 @@ mod tests {
                 disk: Arc::clone(&disk),
             };
             russh_sftp::server::run(theirs, server).await;
-            let session = SftpSession::new_with_config(ours, sftp_config())
+            let session = SftpSession::new_with_config(ours, sftp_config(true))
                 .await
                 .unwrap();
             let sftp = SftpClient::new(session);

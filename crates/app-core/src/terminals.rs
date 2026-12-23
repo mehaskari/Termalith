@@ -214,7 +214,14 @@ impl TerminalHub {
         let conn = match self.target(id)? {
             Target::Ssh(t) => Arc::clone(&t.conn),
             // A shell on a file browser's connection: no second login.
-            Target::Files(c) => c,
+            Target::Files(c) => {
+                let id = self.open_shell_on(Arc::clone(&c), size, sink).await?;
+                // Its SFTP channel was set up for a connection without a
+                // terminal; the next use opens one that leaves room for
+                // typing.
+                *c.sftp.lock().await = None;
+                return Ok(id);
+            }
             Target::Local(_)
             | Target::Serial(_)
             | Target::Telnet(_)

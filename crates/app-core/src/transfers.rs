@@ -74,8 +74,10 @@ pub enum TransferEvent {
 }
 
 /// Files of a folder up to this size are transferred several at a time (see
-/// [`RemoteFiles::small_files_at_once`]); larger ones fill the line alone.
-const SMALL_FILE: u64 = 256 * 1024;
+/// [`RemoteFiles::small_files_at_once`]). Together they queue no more than
+/// one large file does, so typing in the same connection's terminal does not
+/// lag more.
+const SMALL_FILE: u64 = 64 * 1024;
 
 type Progress = Box<dyn FnMut(u64) + Send>;
 type OpFuture = Pin<Box<dyn Future<Output = Result<String, SshError>> + Send>>;

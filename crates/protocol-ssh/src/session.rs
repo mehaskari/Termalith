@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -390,6 +391,8 @@ pub struct SshSession {
     /// long as this session exists.
     _via: Option<Arc<SshSession>>,
     remote_forwards: RemoteForwards,
+    /// A shell was opened on this connection.
+    has_shell: AtomicBool,
     agent_forward: bool,
     /// Fake cookie and screen sent with X11 requests.
     x11: Option<([u8; 16], u32)>,
@@ -600,6 +603,7 @@ impl SshSession {
             handle,
             _via: via,
             remote_forwards,
+            has_shell: AtomicBool::new(false),
             agent_forward: opts.agent_forward.is_some(),
             x11: x11_state.map(|s| (s.1, s.0.screen)),
         })
@@ -672,6 +676,7 @@ impl SshSession {
 
     /// Opens an interactive shell on a remote PTY.
     pub async fn open_shell(&self, cols: u32, rows: u32) -> Result<ShellChannel, SshError> {
+        self.has_shell.store(true, Ordering::Relaxed);
         let ch = self.handle.channel_open_session().await?;
         ch.request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
             .await?;
@@ -724,11 +729,13 @@ impl SshSession {
         Ok(ch.into_stream())
     }
 
-    /// Starts the SFTP subsystem on a new channel of this connection.
+    /// Starts the SFTP subsystem on a new channel of this connection. If a
+    /// shell was opened before, uploads leave room for typing.
     pub async fn sftp(&self) -> Result<SftpClient, SshError> {
         let ch = self.handle.channel_open_session().await?;
         ch.request_subsystem(true, "sftp").await?;
-        let session = SftpSession::new_with_config(ch.into_stream(), sftp_config()).await?;
+        let config = sftp_config(!self.has_shell.load(Ordering::Relaxed));
+        let session = SftpSession::new_with_config(ch.into_stream(), config).await?;
         Ok(SftpClient::new(session))
     }
 
@@ -803,7 +810,7 @@ impl SshSession {
                 ));
             }
         }
-        let session = SftpSession::new_with_config(stream, sftp_config()).await?;
+        let session = SftpSession::new_with_config(stream, sftp_config(false)).await?;
         Ok(SftpClient::new(session))
     }
 

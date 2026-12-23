@@ -21,7 +21,8 @@ use tokio::sync::mpsc;
 
 /// A network between client and server: each byte arrives `delay` after it
 /// was sent (a delay line, so many can be under way at once), at most
-/// `rate` bytes per second in each direction.
+/// `rate` bytes per second in each direction. Like a router, a slow link
+/// queues a quarter of a second of data; the rest waits at the sender.
 #[derive(Clone, Copy)]
 struct Link {
     delay: Duration,
@@ -56,6 +57,7 @@ async fn pump(
             if tx.send((free_at + link.delay, buf[..n].to_vec())).is_err() {
                 break;
             }
+            tokio::time::sleep_until(free_at - Duration::from_millis(250)).await;
         }
     });
     while let Some((at, data)) = rx.recv().await {
@@ -222,6 +224,45 @@ async fn sftp_on_a_slow_line() {
     show("upload 3 of 3", c.clone());
     for r in [d, a, b, c] {
         r.unwrap();
+    }
+}
+
+/// How long a key's echo takes while the file browser uploads over the same
+/// connection: everything the upload has queued goes first.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement; prints numbers"]
+async fn typing_during_an_upload() {
+    let Some(s) = test_sshd::start(SshdConfig::default()) else {
+        return;
+    };
+    for mib in [1.0, 4.0] {
+        let session = connect(&s, link(25, Some(mib * 1048576.0))).await;
+        let mut shell = session.open_shell(80, 24).await.unwrap();
+        // After the shell: this one leaves room for typing.
+        let sftp = Arc::new(session.sftp().await.unwrap());
+        shell.write(b"stty -echo; exec cat\n").await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        while tokio::time::timeout(Duration::from_millis(300), shell.next_event())
+            .await
+            .is_ok()
+        {}
+        let src = s.path("up.src");
+        test_file(&src, (mib * 12.0) as usize * 1024 * 1024);
+        let remote = s.remote("typing.bin");
+        let upload = tokio::spawn(async move { up(&sftp, &src, &remote).await });
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut waits = Vec::new();
+        for i in 0..5 {
+            let t = Instant::now();
+            shell.write(format!("k{i}\n").as_bytes()).await.unwrap();
+            shell.next_event().await;
+            waits.push(t.elapsed().as_millis());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let still = !upload.is_finished();
+        waits.sort_unstable();
+        println!("echo during an upload at {mib} MiB/s: {waits:?} ms (uploading: {still})");
+        show("  that upload", upload.await.unwrap());
     }
 }
 

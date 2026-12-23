@@ -19,6 +19,7 @@ use unftp_core::auth::{AuthenticationError, Authenticator, Credentials, DefaultU
 use unftp_core::storage::{Error, ErrorKind, Fileinfo, Result, StorageBackend};
 use unftp_sbe_fs::{Filesystem, Meta};
 
+use crate::guard::Verdict;
 use crate::{Action, ServerError, Shared, constant_time_eq};
 
 /// The default FTP user name; the password is random per start unless the
@@ -133,21 +134,21 @@ impl Authenticator for OneUser {
                 .password
                 .as_deref()
                 .is_some_and(|p| constant_time_eq(p.as_bytes(), self.password.as_bytes()));
-        if ok {
-            self.shared.report(peer, Action::Login, "/", 0, None);
-            Ok(Principal {
-                username: username.to_owned(),
-            })
-        } else {
-            self.shared.report(
-                peer,
-                Action::Login,
-                "/",
-                0,
-                Some("wrong user name or password".into()),
-            );
-            Err(AuthenticationError::BadPassword)
-        }
+        let why = match self.shared.logins.check(creds.source_ip, ok) {
+            Verdict::Ok => {
+                self.shared.report(peer, Action::Login, "/", 0, None);
+                return Ok(Principal {
+                    username: username.to_owned(),
+                });
+            }
+            Verdict::Wrong => "wrong user name or password".to_owned(),
+            Verdict::Wait(left) => format!(
+                "too many wrong logins, wait {} s",
+                left.as_secs_f32().ceil()
+            ),
+        };
+        self.shared.report(peer, Action::Login, "/", 0, Some(why));
+        Err(AuthenticationError::BadPassword)
     }
 }
 

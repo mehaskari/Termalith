@@ -13,7 +13,10 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Action, PathError, ServerError, Shared, display_path, resolve_existing, resolve_new};
+use crate::{
+    ACCEPT_RETRY, Action, PathError, ServerError, Shared, display_path, resolve_existing,
+    resolve_new,
+};
 
 const RRQ: u16 = 1;
 const WRQ: u16 = 2;
@@ -57,9 +60,18 @@ pub(crate) async fn serve(
                     Ok(r) => r,
                     // ICMP "port unreachable" from an earlier reply shows up
                     // here on Windows; keep serving.
-                    Err(_) => continue,
+                    Err(_) => {
+                        tokio::time::sleep(ACCEPT_RETRY).await;
+                        continue;
+                    }
                 },
             };
+            // Never answer an error with an error: two servers would keep
+            // each other busy for ever after one packet with a forged
+            // sender (CVE-2024-2169).
+            if buf[..n].starts_with(&ERROR.to_be_bytes()) {
+                continue;
+            }
             let Some(request) = Request::parse(&buf[..n]) else {
                 let _ = socket
                     .send_to(&error_packet(ILLEGAL, "not a TFTP request"), peer)

@@ -203,19 +203,6 @@ pub fn server_open_folder(state: State<'_, AppState>, id: Option<u64>) -> Result
             .ok_or_else(|| IpcError::coded("not_found", "that server is not running"))?,
         None => current(&state)?.0,
     };
-    let program = if cfg!(target_os = "macos") {
-        "/usr/bin/open"
-    } else if cfg!(windows) {
-        "explorer.exe"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(program)
-        .arg(&dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| IpcError::coded("open_failed", format!("could not open the folder: {e}")))?;
-    Ok(())
+    crate::links::open_with_system(dir.as_os_str())
+        .map_err(|e| IpcError::coded("open_failed", format!("could not open the folder: {e}")))
 }

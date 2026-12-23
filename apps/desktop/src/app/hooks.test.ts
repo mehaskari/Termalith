@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { DesktopInfo } from "../terminal/api";
 import type { Tab } from "./tabs";
 import { released, withDesktopStates } from "./useTabLifecycle";
-import { legacyQuestion, loginQuestion, retryReason } from "./useConnections";
+import { legacyQuestion, loginQuestion, retryReason, triesSavedSecret } from "./useConnections";
+import { connectAsHint } from "../ui/UserNameDialog";
 import { nthTab, zoomedFontSize } from "./useShortcuts";
 import { idleExpired } from "./useIdleLock";
 import { AUTO_LOCK_CHOICES } from "../ui/SettingsDialog";
@@ -121,5 +122,27 @@ describe("idle lock", () => {
   it("offers the choices the backend accepts", () => {
     expect(AUTO_LOCK_CHOICES[0]).toEqual([0, "Never"]);
     expect(AUTO_LOCK_CHOICES.every(([m]) => m >= 0 && m <= 1440)).toBe(true);
+  });
+});
+
+describe("connect as another user", () => {
+  const as = (username: string, remember = false) => ({ username, remember });
+
+  it("expects the saved password only for the session's own user", () => {
+    const s = { hasSavedSecret: true, username: "me" };
+    expect(triesSavedSecret(s)).toBe(true);
+    expect(triesSavedSecret(s, as("me"))).toBe(true);
+    expect(triesSavedSecret(s, as("root"))).toBe(false);
+    expect(triesSavedSecret(s, as("root", true))).toBe(false);
+    expect(triesSavedSecret({ ...s, hasSavedSecret: false })).toBe(false);
+  });
+
+  it("says what keeping the name does to the saved login", () => {
+    const q = { target: "sw1", canRemember: true, connectAs: true, initial: "me" };
+    expect(connectAsHint(q, "root", false)).toMatch(/this connection only/);
+    expect(connectAsHint({ ...q, saved: "credential" }, "root", true)).toMatch(/stops using its shared credential/);
+    expect(connectAsHint({ ...q, saved: "password" }, "root", true)).toMatch(/is removed/);
+    expect(connectAsHint({ ...q, saved: "password" }, "me", true)).toBeNull();
+    expect(connectAsHint({ ...q, connectAs: false }, "root", true)).toBeNull();
   });
 });

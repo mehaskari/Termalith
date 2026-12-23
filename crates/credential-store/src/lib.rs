@@ -12,7 +12,7 @@ mod file;
 mod vault;
 
 pub use file::FileSecretStore;
-pub use vault::{DataKey, KdfCost, VaultStore, WrappedKey};
+pub use vault::{DataKey, KdfCost, VaultStore, WrappedKey, is_sealed};
 
 const REF_PREFIX: &str = "cred-";
 

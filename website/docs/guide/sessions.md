@@ -199,7 +199,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
 - **Import ~/.ssh/config…** reads your OpenSSH configuration and lets you
   choose hosts. Imported: `HostName`, `User`, `Port`, `IdentityFile`,
   single-hop `ProxyJump`, `ForwardAgent yes` and `ForwardX11 yes`. Anything
-  else is listed per host and not imported.
+  else is listed per host and not imported; after the import the list
+  *Not imported or worth a look* shows it again for the hosts you chose.
 - **Import sessions (JSON, MobaXterm, PuTTY, FileZilla)…** accepts a
   Termalith export, the contents of a MobaXterm `.mxtsessions` file (in
   MobaXterm: right-click *User sessions* and export all sessions to a file),

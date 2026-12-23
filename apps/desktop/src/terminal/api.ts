@@ -160,8 +160,14 @@ export interface ImportCandidate {
 }
 
 export const sshConfigPreview = () => invoke<ImportCandidate[]>("ssh_config_preview");
-export const sshConfigImport = (aliases: string[]) =>
-  invoke<{ created: string[]; skipped: string[]; unresolvedJumps: string[] }>("ssh_config_import", { aliases });
+export interface SshConfigReport {
+  created: string[];
+  skipped: string[];
+  unresolvedJumps: string[];
+  /** Entries left out, with the reason. */
+  notImported: string[];
+}
+export const sshConfigImport = (aliases: string[]) => invoke<SshConfigReport>("ssh_config_import", { aliases });
 
 export const appInfo = () => invoke<AppInfo>("app_info");
 

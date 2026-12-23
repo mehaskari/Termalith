@@ -148,6 +148,7 @@ select:disabled {
 /* Icons keep their size when a button's text is long. */
 button > svg {
   flex: none;
+  vertical-align: -2px;
 }
 :where(button:has(> .ic)) {
   display: inline-flex;
@@ -549,6 +550,8 @@ button.icon.starred .ic {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Clip, not hidden: focusing a cut-off control must not scroll the app. */
+  overflow: clip;
 }
 .tabbar {
   display: flex;
@@ -557,7 +560,7 @@ button.icon.starred .ic {
   padding: 6px 6px 0;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
+  overflow: auto hidden;
   flex: none;
 }
 .tab {
@@ -1085,6 +1088,9 @@ code {
   padding: 6px;
   border-bottom: 1px solid var(--line);
 }
+.files-list > .tunnel {
+  align-items: stretch;
+}
 .tunnel-exposed {
   color: var(--warning);
   font-size: 11px;
@@ -1181,8 +1187,15 @@ button.icon.starred {
   white-space: nowrap;
 }
 
+/* A heading above its first snippet, not beside it. */
+.files-list > li:has(> .snippet-folder) {
+  flex-wrap: wrap;
+}
 .snippet-folder {
-  margin: 10px 6px 2px;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin: 10px 0 2px;
+  padding: 0 6px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -1242,6 +1255,25 @@ button.icon.starred {
   min-width: 0;
   padding: 16px;
   overflow: auto;
+}
+/* Beside the session list there is no room for two columns: tools on top. */
+@media (max-width: 820px) {
+  .tools {
+    flex-direction: column;
+  }
+  .tools-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: auto;
+    flex: none;
+    max-height: 40%;
+    overflow-y: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tools-nav button {
+    padding: 3px 8px;
+  }
 }
 .tool-form {
   display: flex;
@@ -1602,9 +1634,18 @@ button.recording {
   min-width: min(220px, 60%);
   container-type: inline-size;
 }
+/* Little room: the names matter most, and the path gets its own row. */
 @container (max-width: 240px) {
-  .file-size {
+  .file-size,
+  .file-mode {
     display: none;
+  }
+  .files-head {
+    flex-wrap: wrap;
+  }
+  .files-path {
+    order: 1;
+    flex: 1 0 100%;
   }
 }
 
@@ -2171,6 +2212,7 @@ button.recording {
   border-radius: var(--radius);
   padding: 8px 12px 10px;
   margin: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2514,7 +2556,7 @@ button.recording {
 /* ============================================================ redesign: patch panel (2026-11) */
 
 .app {
-  grid-template-columns: 68px 272px 1fr;
+  grid-template-columns: 68px 272px minmax(0, 1fr);
 }
 
 /* Rail */
@@ -2669,9 +2711,12 @@ button.recording {
 .pane-toolbar {
   background: var(--panel);
   padding: 5px 8px;
+  flex-wrap: wrap;
+  container-type: inline-size;
 }
 .pane-toolbar .pane-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
 }
@@ -2681,6 +2726,27 @@ button.recording {
   gap: 6px;
   padding: 4px 9px;
   border-radius: var(--radius);
+}
+/* The default window with the session list open: closer, not cut off. */
+@container (max-width: 720px) {
+  .pane-toolbar button {
+    gap: 5px;
+    padding: 4px 6px;
+  }
+  .pane-toolbar .toolbar-sep {
+    margin: 3px 3px;
+  }
+  /* The group after it has its own frame, and may be on the next row. */
+  .pane-toolbar .toolbar-sep:has(+ .segmented) {
+    display: none;
+  }
+}
+/* Wrapped onto more rows: separators would stand at row ends. */
+@container (max-width: 560px) {
+  .pane-toolbar .toolbar-sep {
+    visibility: hidden;
+    margin: 0;
+  }
 }
 .toolbar-sep {
   width: 1px;
@@ -2820,7 +2886,7 @@ button.recording {
 }
 .home-lists {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   margin-top: 6px;
 }
@@ -2852,7 +2918,10 @@ button.recording {
 }
 @media (max-width: 900px) {
   .home-lists {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-inner {
+    padding: 32px 20px;
   }
 }
 
@@ -2948,9 +3017,9 @@ button.recording {
 
 /* Macro editor */
 .macro-steps {
-  list-style: decimal;
+  list-style: none;
   margin: 0;
-  padding-left: 24px;
+  padding: 3px;
   display: flex;
   flex-direction: column;
   gap: 6px;

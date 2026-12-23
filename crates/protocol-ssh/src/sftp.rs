@@ -355,11 +355,11 @@ impl SftpClient {
     /// Creates a new file with `data` and permission bits `mode`; fails if
     /// it exists.
     pub async fn create_file(&self, remote: &str, data: &[u8], mode: u32) -> Result<(), SshError> {
-        let mut f = match self.open_new(remote, Some(mode)).await {
-            // The server may refuse permissions here.
-            Err(SftpError::Status(_)) => self.open_new(remote, None).await?,
-            r => r?,
-        };
+        // Without the mode: a server that makes the file and then refuses the
+        // mode would leave one behind that is not safe to remove by name.
+        let mut f = self.open_new(remote, None).await?;
+        // Best effort, while the file is still empty.
+        let _ = self.set_mode(remote, mode & 0o777 | 0o600).await;
         f.write_all(data).await?;
         f.shutdown().await?;
         drop(f);
@@ -690,9 +690,13 @@ mod tests {
             let stat = sftp.stat("/s.env").await.unwrap();
             sftp.replace_file("/s.env", b"edited", &stat).await.unwrap();
 
+            sftp.create_file("/keys", b"key", 0o600).await.unwrap();
+            assert!(sftp.create_file("/keys", b"other", 0o600).await.is_err());
+
             let disk = disk.lock().unwrap();
-            assert_eq!(disk.while_writing, [0o600, 0o600], "{on_open:?}");
-            assert_eq!(disk.files.len(), 1, "{on_open:?}: no leftovers");
+            assert_eq!(disk.while_writing, [0o600; 3], "{on_open:?}");
+            assert_eq!(disk.files.len(), 2, "{on_open:?}: no leftovers");
+            assert_eq!(disk.files["/keys"], (b"key".to_vec(), 0o600));
             assert_eq!(disk.files["/s.env"], (b"edited".to_vec(), 0o600));
         }
     }

@@ -26,6 +26,7 @@ import {
   writeTerminal,
 } from "./api";
 import { AckBatcher, InputQueue } from "./flow";
+import { type GpuUser, gpuPool } from "./gpuPool";
 import { type WebLink, followLink, webLink } from "./links";
 import { connectFailureLines, describeError, describeExit } from "./messages";
 import { pasteWarnings, revealHidden } from "./pasteCheck";
@@ -78,6 +79,36 @@ export function bufferLines(term: Pick<Terminal, "buffer">): string[] {
   return lines;
 }
 
+/** Draws `term` with WebGL while the pool allows it, else with xterm's DOM renderer. */
+function gpuUser(term: Terminal): GpuUser {
+  let webgl: WebglAddon | null = null;
+  let canvases: HTMLCanvasElement[] = [];
+  const user: GpuUser = {
+    attach: () => {
+      const addon = new WebglAddon();
+      const before = new Set(term.element?.querySelectorAll("canvas"));
+      try {
+        addon.onContextLoss(() => gpuPool.remove(user));
+        term.loadAddon(addon);
+      } catch {
+        addon.dispose();
+        return false;
+      }
+      webgl = addon;
+      canvases = [...(term.element?.querySelectorAll("canvas") ?? [])].filter((c) => !before.has(c));
+      return true;
+    },
+    detach: () => {
+      webgl?.dispose();
+      webgl = null;
+      // Freed now, not at some later garbage collection.
+      for (const c of canvases) c.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      canvases = [];
+    },
+  };
+  return user;
+}
+
 export function TerminalView({
   open,
   active,
@@ -104,7 +135,8 @@ export function TerminalView({
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const highlighterRef = useRef<OutputHighlighter | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
+  /** Fits the terminal to its box, if it is on screen. */
+  const refitRef = useRef(() => {});
   // `open` must not re-run the effect; keep the first one.
   const openRef = useRef(open);
   const initial = useRef({ settings, theme });
@@ -170,20 +202,23 @@ export function TerminalView({
       return true;
     });
     term.open(host);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch {
-      // Falls back to xterm's DOM renderer.
-    }
-    fit.fit();
+    const gpu = gpuUser(term);
+    // Hidden tabs have zero size; fitting them would shrink the PTY.
+    const refit = () => {
+      if (host.offsetWidth === 0 || host.offsetHeight === 0) {
+        gpuPool.hide(gpu);
+        return;
+      }
+      gpuPool.show(gpu);
+      fit.fit();
+    };
+    refitRef.current = refit;
+    refit();
     const highlighter = new OutputHighlighter(term);
     highlighter.setWords({ bad: s.highlightBad, warn: s.highlightWarn, good: s.highlightGood });
     highlighter.setEnabled(s.highlightOutput);
     highlighterRef.current = highlighter;
     termRef.current = term;
-    fitRef.current = fit;
 
     let id: TerminalId | null = null;
     let disposed = false;
@@ -275,10 +310,7 @@ export function TerminalView({
       pasteRef.current(text);
     };
     host.addEventListener("paste", onPaste, true);
-    // Hidden tabs have zero size; fitting them would shrink the PTY.
-    const observer = new ResizeObserver(() => {
-      if (host.offsetWidth > 0 && host.offsetHeight > 0) fit.fit();
-    });
+    const observer = new ResizeObserver(refit);
     observer.observe(host);
 
     return () => {
@@ -291,9 +323,10 @@ export function TerminalView({
       onResize.dispose();
       if (id !== null && !terminalRef.current.moved) void closeTerminal(id).catch(() => {});
       highlighter.dispose();
+      refitRef.current = () => {};
+      gpuPool.remove(gpu);
       term.dispose();
       termRef.current = null;
-      fitRef.current = null;
       searchRef.current = null;
     };
   }, []);
@@ -403,7 +436,7 @@ export function TerminalView({
     term.options.scrollback = settings.scrollback;
     highlighterRef.current?.setWords({ bad: settings.highlightBad, warn: settings.highlightWarn, good: settings.highlightGood });
     highlighterRef.current?.setEnabled(settings.highlightOutput);
-    fitRef.current?.fit();
+    refitRef.current();
   }, [settings, theme]);
 
   // Optional MobaXterm-style clipboard: copy on select, paste on right-click.
@@ -442,10 +475,12 @@ export function TerminalView({
   useEffect(() => {
     if (!active) {
       setLinkHint(null);
+      // Gives its place in the GPU pool up before the next tab asks for one.
+      refitRef.current();
       return;
     }
     const frame = requestAnimationFrame(() => {
-      fitRef.current?.fit();
+      refitRef.current();
       // Someone moving through the tab bar with the keyboard keeps focus there.
       if (!document.activeElement?.closest('[role="tablist"]')) termRef.current?.focus();
     });

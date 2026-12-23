@@ -1,4 +1,4 @@
-import type { IDecoration, IDisposable, Terminal } from "@xterm/xterm";
+import type { IDecoration, IDisposable, IMarker, Terminal } from "@xterm/xterm";
 
 export type KeywordKind = "bad" | "warn" | "good";
 
@@ -46,10 +46,12 @@ export function findKeywords(text: string, pattern: RegExp = DEFAULT_PATTERN): K
 
 /** After output stops for this long, new lines are scanned. */
 const SCAN_DELAY_MS = 120;
+/** …or, when it does not stop, at least this often (plus the delay). */
+const MAX_WAIT_MS = 500;
 /** A flood of output: only the end of it is looked at. */
 const MAX_LINES_PER_SCAN = 500;
-/** Oldest decorations are dropped beyond this. */
-const MAX_DECORATIONS = 5000;
+/** Oldest decorations are dropped beyond this: each one slows every new line once the scrollback is full. */
+const MAX_DECORATIONS = 1000;
 
 /**
  * Colors keywords with decorations on top of the terminal, so the data itself
@@ -58,7 +60,9 @@ const MAX_DECORATIONS = 5000;
  */
 export class OutputHighlighter implements IDisposable {
   private enabled = false;
-  private scanned = 0;
+  /** The first line not scanned yet. A marker, as line numbers shift once the scrollback is full. */
+  private next: IMarker | undefined;
+  private waitingSince: number | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly decorations: IDecoration[] = [];
   private pattern = DEFAULT_PATTERN;
@@ -70,9 +74,9 @@ export class OutputHighlighter implements IDisposable {
     if (on === this.enabled) return;
     this.enabled = on;
     if (on) {
-      this.scanned = this.term.buffer.normal.baseY + this.term.buffer.normal.cursorY;
+      this.markNext();
     } else {
-      clearTimeout(this.timer);
+      this.stop();
       this.clear();
     }
   }
@@ -88,12 +92,28 @@ export class OutputHighlighter implements IDisposable {
   /** Call after output was written. */
   schedule() {
     if (!this.enabled) return;
+    const now = Date.now();
+    this.waitingSince ??= now;
+    // Output that never pauses (a log being followed) is scanned as well.
+    if (this.timer !== undefined && now - this.waitingSince > MAX_WAIT_MS) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.scan(), SCAN_DELAY_MS);
   }
 
-  dispose() {
+  private stop() {
     clearTimeout(this.timer);
+    this.timer = undefined;
+    this.waitingSince = null;
+  }
+
+  private markNext() {
+    this.next?.dispose();
+    this.next = this.term.buffer.active.type === "normal" ? this.term.registerMarker(0) : undefined;
+  }
+
+  dispose() {
+    this.stop();
+    this.next?.dispose();
     this.clear();
   }
 
@@ -109,10 +129,12 @@ export class OutputHighlighter implements IDisposable {
   }
 
   private scan() {
+    this.stop();
     const buffer = this.term.buffer.active;
     if (buffer.type !== "normal") return;
     const cursor = buffer.baseY + buffer.cursorY;
-    const from = Math.max(Math.min(this.scanned, cursor), cursor - MAX_LINES_PER_SCAN);
+    // -1 once the marked line was trimmed or cleared: everything is new then.
+    const from = Math.max(Math.min(this.next?.line ?? -1, cursor), cursor - MAX_LINES_PER_SCAN, 0);
     // The cursor's line may still grow.
     for (let y = from; y < cursor; y++) {
       const line = buffer.getLine(y);
@@ -122,7 +144,7 @@ export class OutputHighlighter implements IDisposable {
       const columns = columnMap(line, this.term.cols);
       for (const hit of hits) this.decorate(y - cursor, columns, hit);
     }
-    this.scanned = cursor;
+    this.markNext();
     const excess = this.decorations.length - MAX_DECORATIONS;
     if (excess > 0) for (const d of this.decorations.splice(0, excess)) d.dispose();
   }

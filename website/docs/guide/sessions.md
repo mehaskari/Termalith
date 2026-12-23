@@ -43,8 +43,9 @@ rail on the left (**Local**, **Serial**) or the Home screen.
 - **Connect as…** in a session's menu (right-click or ⋯) logs in to an SSH
   session as another user for this connection only, without editing the
   session; the tab shows `user@session`. The session's saved password is
-  not used or replaced for the other user, unless you tick **Save as this
-  session's user name**.
+  not used for the other user. Tick **Save as this session's user name** to
+  keep the new name: the old password is then removed, and a session with a
+  [shared credential](#shared-credentials) stops using it.
 - **Connect** in the rail (quick connect) connects without saving. The host field accepts
   `user@host:port` or an ssh command such as `ssh -p 2222 -l root web1`
   or `ssh -i ~/.ssh/id_ed25519 me@web1`.
@@ -75,6 +76,8 @@ changes, you change it in one place.
 - Passwords are kept like session passwords: in the system keychain, or
   encrypted with the [master password](passwords-and-data.md#master-password).
   Credentials are not part of session exports.
+- A session with a **key file** takes only the user name from the credential;
+  the key's passphrase is saved with the session.
 - Deleting a credential deletes its password; its sessions go back to their
   own user name.
 

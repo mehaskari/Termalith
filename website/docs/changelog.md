@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Security: the master password now covers shared credentials.** In 0.8.0
+  and 0.8.1 setting a master password left the passwords of shared
+  credentials unencrypted in the system keychain, turning it off made
+  the ones saved meanwhile unreadable, and *Forgot the master password*
+  kept them. They are now treated like every other saved password; ones left
+  unencrypted are encrypted the next time you unlock.
+- **Fixed: one session could change or delete a shared credential's
+  password.** Changing a session's login method, *Connect as…* with **Save as
+  this session's user name**, and saving a key file's passphrase now touch
+  only that session. *Connect as…* another user never tries a password saved
+  for someone else.
+- **Fixed:** a new credential whose password could not be saved stayed in the
+  list, so saving it again failed with "already used".
+
 ## 0.8.1 (2026-12-23)
 
 - **Fixed: typing could lag on switches and other slow devices.** SSH now

@@ -119,7 +119,10 @@ async fn read_json(control: &mut TcpStream) -> Result<serde_json::Value, ToolErr
         return Err(failed("results from the iperf3 server are too large"));
     }
     let mut buf = vec![0u8; len as usize];
-    control.read_exact(&mut buf).await.map_err(failed)?;
+    tokio::time::timeout(STATE_TIMEOUT, control.read_exact(&mut buf))
+        .await
+        .map_err(|_| failed("no results from the iperf3 server"))?
+        .map_err(failed)?;
     serde_json::from_slice(&buf).map_err(|e| failed(format!("bad results from the server: {e}")))
 }
 
@@ -226,6 +229,8 @@ pub async fn bandwidth_test(
         let mut states = [0u8; 1];
         tokio::select! {
             () = drain => {}
+            // The network is gone: `expect` below reports it.
+            () = tokio::time::sleep(STATE_TIMEOUT) => {}
             r = control.peek(&mut states) => { let _ = r; }
         }
     }

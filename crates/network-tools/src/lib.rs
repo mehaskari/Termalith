@@ -5,6 +5,7 @@
 mod interfaces;
 mod iperf;
 mod lan;
+mod limits;
 mod scan;
 
 pub use interfaces::{NetAddress, local_addresses, scan_subnet};
@@ -13,6 +14,7 @@ pub use lan::{
     LAN_PORTS, LanHost, MIN_LAN_PREFIX, arp_table, local_subnet_guess, parse_arp, scan_lan,
     subnet_hosts,
 };
+pub use limits::raise_open_file_limit;
 pub use scan::{
     MAX_SCAN_PORTS, SCAN_CONCURRENCY, magic_packet, parse_mac, parse_ports, scan_ports, wake_on_lan,
 };
@@ -143,6 +145,35 @@ pub fn probe_command(probe: Probe, host: &str) -> Result<(String, Vec<String>), 
     Ok((program.to_owned(), owned))
 }
 
+/// A system program; on Windows without a console window of its own.
+pub(crate) fn program(name: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(name);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// The next line of a program's output, `None` at its end. Text that is not
+/// UTF-8 (localized Windows) is kept with replacement characters. `buf`
+/// holds an unfinished line between calls, so a call may be dropped.
+async fn next_line(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    buf: &mut Vec<u8>,
+) -> Option<String> {
+    let read = reader.read_until(b'\n', buf).await;
+    if buf.is_empty() && !matches!(read, Ok(n) if n > 0) {
+        return None;
+    }
+    let line = String::from_utf8_lossy(buf);
+    let line = line.trim_end_matches(['\r', '\n']).to_owned();
+    buf.clear();
+    Some(line)
+}
+
 /// Runs a probe, sending each output line to `on_line`. Returns the exit
 /// code (`None` if cancelled or killed).
 pub async fn run_probe(
@@ -152,7 +183,7 @@ pub async fn run_probe(
     mut on_line: impl FnMut(String) + Send,
 ) -> Result<Option<i32>, ToolError> {
     let (program, args) = probe_command(probe, host)?;
-    let mut child = Command::new(&program)
+    let mut child = self::program(&program)
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -162,8 +193,8 @@ pub async fn run_probe(
         .map_err(|e| ToolError::Failed(format!("cannot run {program}: {e}")))?;
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
-    let mut out = BufReader::new(stdout).lines();
-    let mut err = BufReader::new(stderr).lines();
+    let (mut out, mut err) = (BufReader::new(stdout), BufReader::new(stderr));
+    let (mut out_line, mut err_line) = (Vec::new(), Vec::new());
     let (mut out_done, mut err_done) = (false, false);
     while !(out_done && err_done) {
         tokio::select! {
@@ -171,13 +202,13 @@ pub async fn run_probe(
                 let _ = child.kill().await;
                 return Ok(None);
             }
-            l = out.next_line(), if !out_done => match l {
-                Ok(Some(l)) => on_line(l),
-                _ => out_done = true,
+            l = next_line(&mut out, &mut out_line), if !out_done => match l {
+                Some(l) => on_line(l),
+                None => out_done = true,
             },
-            l = err.next_line(), if !err_done => match l {
-                Ok(Some(l)) => on_line(l),
-                _ => err_done = true,
+            l = next_line(&mut err, &mut err_line), if !err_done => match l {
+                Some(l) => on_line(l),
+                None => err_done = true,
             },
         }
     }
@@ -191,6 +222,25 @@ pub async fn run_probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn output_in_another_encoding_is_not_cut_off() {
+        let mut out: &[u8] = b"Antwort von 10.0.0.1\r\nZeit\x81berschreitung\n\nlast";
+        let mut buf = Vec::new();
+        let mut lines = Vec::new();
+        while let Some(l) = next_line(&mut out, &mut buf).await {
+            lines.push(l);
+        }
+        assert_eq!(
+            lines,
+            [
+                "Antwort von 10.0.0.1",
+                "Zeit\u{fffd}berschreitung",
+                "",
+                "last"
+            ]
+        );
+    }
 
     #[test]
     fn host_validation_blocks_option_injection() {

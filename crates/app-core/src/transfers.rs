@@ -418,9 +418,11 @@ impl Transfers {
         let seen: Arc<Mutex<Option<protocol_ssh::RemoteStat>>> = Arc::default();
         let cleanup: Cleanup = {
             let dest = Arc::clone(&dest);
+            // The name is free again after this, and another download may
+            // take it: a retry chooses anew.
             Arc::new(move || {
-                if let Some(d) = dest.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                    let _ = std::fs::remove_file(partial_path(d));
+                if let Some(d) = dest.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let _ = std::fs::remove_file(partial_path(&d));
                 }
             })
         };
@@ -431,11 +433,22 @@ impl Transfers {
                 Arc::clone(&dest),
                 Arc::clone(&seen),
             );
-            let dest = dest
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(|| reserve_destination(&dest_dir, &name))
-                .clone();
+            let dest = {
+                let mut chosen = dest.lock().unwrap_or_else(|e| e.into_inner());
+                let current = match chosen.take() {
+                    None => reserve_destination(&dest_dir, &name),
+                    // Something else was saved there since the last attempt:
+                    // continue under another name instead of replacing it.
+                    Some(old) if old.exists() => {
+                        let new = reserve_destination(&dest_dir, &name);
+                        let _ = std::fs::rename(partial_path(&old), partial_path(&new));
+                        new
+                    }
+                    Some(d) => d,
+                };
+                *chosen = Some(current.clone());
+                current
+            };
             Box::pin(async move {
                 let partial = partial_path(&dest);
                 let now = files.stat(&remote).await.ok();
@@ -550,7 +563,7 @@ impl Transfers {
                             .fold(remote.clone(), |acc, p| remote_join(&acc, p));
                         let local_dir = rel.iter().fold(root.clone(), |acc, p| acc.join(p));
                         std::fs::create_dir_all(&local_dir)?;
-                        let mut list = files.list(&dir).await?;
+                        let mut list = files.list_complete(&dir).await?;
                         list.sort_by(|a, b| a.name.cmp(&b.name));
                         for e in list {
                             if e.name == "." || e.name == ".." {

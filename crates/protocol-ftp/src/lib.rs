@@ -186,25 +186,87 @@ fn entry_of(file: &File) -> Option<Entry> {
     })
 }
 
-/// Entries of a `LIST` answer; lines in other formats ("total 8") are skipped.
-fn parse_list(lines: &[String]) -> Vec<Entry> {
-    lines
-        .iter()
-        .filter_map(|l| {
-            ListParser::parse_posix(l)
-                .or_else(|_| ListParser::parse_dos(l))
-                .ok()
-        })
-        .filter_map(|f| entry_of(&f))
-        .collect()
+/// A folder's entries, and the first line of the answer that names
+/// something but could not be used.
+#[derive(Debug, Default)]
+struct Listing {
+    entries: Vec<Entry>,
+    unread: Option<String>,
 }
 
-fn parse_mlsd(lines: &[String]) -> Vec<Entry> {
-    lines
-        .iter()
-        .filter_map(|l| ListParser::parse_mlsd(l).ok())
-        .filter_map(|f| entry_of(&f))
-        .collect()
+impl Listing {
+    fn add(&mut self, line: &str, file: Option<&File>) {
+        match file {
+            Some(f) => match entry_of(f) {
+                Some(e) => self.entries.push(e),
+                None if matches!(f.name(), "." | "..") => {}
+                None => self.skipped(line),
+            },
+            None => self.skipped(line),
+        }
+    }
+
+    fn skipped(&mut self, line: &str) {
+        if self.unread.is_none() {
+            self.unread = Some(line.chars().take(200).collect());
+        }
+    }
+}
+
+/// `LIST` lines that are no file or folder: blank, "total 8", and Unix
+/// devices, pipes and sockets.
+fn not_an_entry(line: &str) -> bool {
+    let line = line.trim();
+    let mode = line.split_whitespace().next().unwrap_or_default();
+    line.is_empty()
+        || mode.eq_ignore_ascii_case("total")
+        || (mode.len() >= 10 && mode.starts_with(['b', 'c', 'p', 's']))
+}
+
+/// The line with a one-word owner and group: names like "Domain Users"
+/// have spaces, which the parser does not expect.
+fn with_plain_owner(line: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let words: Vec<&str> = line.split_whitespace().collect();
+    // mode, links, owner and group (at least three words), size, month…
+    let month = (6..words.len()).find(|&i| {
+        MONTHS.contains(&words[i]) && words[i - 1].bytes().all(|b| b.is_ascii_digit())
+    })?;
+    // Everything from the size on, with the file name exactly as it is.
+    let size = words[month - 1].as_ptr() as usize - line.as_ptr() as usize;
+    Some(format!(
+        "{} {} owner group {}",
+        words[0],
+        words[1],
+        &line[size..]
+    ))
+}
+
+/// Entries of a `LIST` answer.
+fn parse_list(lines: &[String]) -> Listing {
+    let mut out = Listing::default();
+    for l in lines.iter().filter(|l| !not_an_entry(l)) {
+        let file = ListParser::parse_posix(l)
+            .or_else(|_| ListParser::parse_dos(l))
+            .ok()
+            .or_else(|| ListParser::parse_posix(&with_plain_owner(l)?).ok());
+        out.add(l, file.as_ref());
+    }
+    out
+}
+
+fn parse_mlsd(lines: &[String]) -> Listing {
+    let mut out = Listing::default();
+    for l in lines.iter().filter(|l| !l.trim().is_empty()) {
+        // `type=OS.unix=slink:…`: links and devices, which are not followed.
+        if l.to_ascii_lowercase().contains("type=os.") {
+            continue;
+        }
+        out.add(l, ListParser::parse_mlsd(l).ok().as_ref());
+    }
+    out
 }
 
 /// Accepts one exact certificate, or none while reading it. Handshake
@@ -314,6 +376,14 @@ pub async fn read_certificate(host: &str, port: u16, implicit: bool) -> Result<[
     }
 }
 
+/// `PASV` can name only IPv4 addresses; IPv6 servers need `EPSV`.
+fn passive_mode(addr: std::net::SocketAddr) -> Mode {
+    match addr.ip().to_canonical() {
+        std::net::IpAddr::V4(_) => Mode::Passive,
+        std::net::IpAddr::V6(_) => Mode::ExtendedPassive,
+    }
+}
+
 async fn plain_connection(host: &str, port: u16) -> Result<Stream, FtpError> {
     let addr = (host, port)
         .to_socket_addrs()
@@ -335,7 +405,7 @@ async fn plain_connection(host: &str, port: u16) -> Result<Stream, FtpError> {
     // Data connections go to the host we chose, never to an address the
     // server names (FTP bounce, private addresses behind NAT).
     ftp.set_passive_nat_workaround(true);
-    ftp.set_mode(Mode::Passive);
+    ftp.set_mode(passive_mode(addr));
     Ok(ftp)
 }
 
@@ -357,7 +427,7 @@ async fn implicit_connection(
         .map_err(|_| FtpError::Connect(format!("{host}:{port} did not answer")))??;
     // As for plain connections: data goes to the host we chose.
     ftp.set_passive_nat_workaround(true);
-    ftp.set_mode(Mode::Passive);
+    ftp.set_mode(passive_mode(addr));
     timed(ftp.custom_command("PBSZ 0", &[Status::CommandOk])).await?;
     timed(ftp.custom_command("PROT P", &[Status::CommandOk])).await?;
     Ok(ftp)
@@ -442,6 +512,10 @@ impl FtpClient {
     }
 
     async fn list_on(&self, ftp: &mut Stream, dir: &str) -> Result<Vec<Entry>, FtpError> {
+        Ok(self.listing(ftp, dir).await?.entries)
+    }
+
+    async fn listing(&self, ftp: &mut Stream, dir: &str) -> Result<Listing, FtpError> {
         if self.mlsd {
             return Ok(parse_mlsd(&timed(ftp.mlsd(Some(dir))).await?));
         }
@@ -484,6 +558,20 @@ impl FtpClient {
         check_path(dir)?;
         let mut ftp = self.control().await?;
         self.list_on(&mut ftp, dir).await
+    }
+
+    /// Like [`Self::list`], but fails when part of the answer cannot be
+    /// read: a copy of the folder would silently lack those files.
+    pub async fn list_complete(&self, dir: &str) -> Result<Vec<Entry>, FtpError> {
+        check_path(dir)?;
+        let mut ftp = self.control().await?;
+        let listing = self.listing(&mut ftp, dir).await?;
+        match listing.unread {
+            None => Ok(listing.entries),
+            Some(line) => Err(FtpError::Refused(format!(
+                "{dir} has an entry this app cannot read, so the folder would be incomplete: {line}"
+            ))),
+        }
     }
 
     pub async fn stat(&self, path: &str) -> Result<Stat, FtpError> {
@@ -653,8 +741,9 @@ impl FtpClient {
         let mut src = match started {
             Ok(src) => src,
             // Refused to continue: start over on a fresh connection, so a
-            // pending reply cannot confuse the next command.
-            Err(_) if offset > 0 => {
+            // pending reply cannot confuse the next command. A connection
+            // that broke keeps the partial file for the next attempt.
+            Err(FtpError::Refused(_)) if offset > 0 => {
                 drop(ftp);
                 tokio::fs::remove_file(partial).await?;
                 offset = 0;
@@ -701,7 +790,14 @@ impl FtpClient {
         let mut src = timed(ftp.retr_as_stream(path)).await?;
         let mut data = Vec::new();
         // The size may be stale: never read more than limit + 1.
-        (&mut src).take(limit + 1).read_to_end(&mut data).await?;
+        let never = CancellationToken::new();
+        copy(
+            &mut (&mut src).take(limit + 1),
+            &mut data,
+            &never,
+            &mut |_| {},
+        )
+        .await?;
         if data.len() as u64 > limit {
             return Err(FtpError::TooLarge { limit });
         }
@@ -726,11 +822,12 @@ impl FtpClient {
         }
         let tmp = temp_name(path);
         let mut dst = timed(ftp.put_with_stream(&tmp)).await?;
-        let written = dst.write_all(data).await;
+        let mut data = data;
+        let written = copy(&mut data, &mut dst, &CancellationToken::new(), &mut |_| {}).await;
         if let Err(e) = written {
             drop(dst);
             self.remove_quietly(&tmp).await;
-            return Err(e.into());
+            return Err(e);
         }
         if let Err(e) = timed(dst.finish()).await {
             self.remove_quietly(&tmp).await;
@@ -828,7 +925,9 @@ mod tests {
             "01-02-24  10:15AM                  10 win.txt",
         ]
         .map(String::from);
-        let e = parse_list(&lines);
+        let listing = parse_list(&lines);
+        assert_eq!(listing.unread, None);
+        let e = listing.entries;
         let names: Vec<_> = e.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["logs", "app log.txt", "link", "win", "win.txt"]);
         assert_eq!(e[0].kind, EntryKind::Dir);
@@ -846,10 +945,39 @@ mod tests {
             "type=file;size=7;modify=20240102101500; ../evil",
         ]
         .map(String::from);
-        let e = parse_mlsd(&lines);
+        let listing = parse_mlsd(&lines);
+        // Left out, and a folder copy says so.
+        assert!(listing.unread.is_some_and(|l| l.contains("evil")));
+        let e = listing.entries;
         assert_eq!(e.len(), 2, "{e:?}");
         assert_eq!((e[1].size, e[1].kind), (7, EntryKind::File));
         assert!(e[1].modified.is_some());
+    }
+
+    #[test]
+    fn owners_with_spaces_are_read_and_unknown_lines_are_reported() {
+        let list = |l: &str| parse_list(&[l.to_owned()]);
+        let l = list("-rw-r--r--   1 joe Domain Users   123 Jan 02 2024 my  file Jan.txt");
+        assert_eq!(l.unread, None);
+        assert_eq!(l.entries.len(), 1);
+        assert_eq!(l.entries[0].name, "my  file Jan.txt");
+        assert_eq!(l.entries[0].size, 123);
+        // Nothing to copy, so nothing is missing.
+        for skipped in ["", "total 8", "srwxr-xr-x 1 a b 0 Jan 02 2024 sock"] {
+            let l = list(skipped);
+            assert!(l.entries.is_empty() && l.unread.is_none(), "{skipped}");
+        }
+        assert!(list("report.txt 123 yesterday").unread.is_some());
+        let link = parse_mlsd(&["type=OS.unix=slink:/x;size=1; link".to_owned()]);
+        assert!(link.entries.is_empty() && link.unread.is_none());
+    }
+
+    #[test]
+    fn ipv6_servers_get_extended_passive() {
+        let mode = |a: &str| passive_mode(a.parse().unwrap());
+        assert!(matches!(mode("10.0.0.1:21"), Mode::Passive));
+        assert!(matches!(mode("[::ffff:10.0.0.1]:21"), Mode::Passive));
+        assert!(matches!(mode("[2001:db8::1]:21"), Mode::ExtendedPassive));
     }
 
     #[test]

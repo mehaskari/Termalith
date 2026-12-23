@@ -45,7 +45,8 @@ The first time you are asked for the password; tick *Save in the system
 keychain* to keep it. Telnet does not report whether a login worked, so the
 password is saved only when the device then shows a command prompt (a line
 ending in `#`, `>`, `$` or `%`) and no failure message. The password still
-crosses the network unencrypted, as when you type it.
+crosses the network unencrypted, as when you type it. Many devices with the
+same login can use one [shared credential](sessions.md#shared-credentials).
 
 ## Network tools
 

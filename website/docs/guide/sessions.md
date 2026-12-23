@@ -82,14 +82,13 @@ changes, you change it in one place.
 - If the saved password is missing or refused, Termalith asks; with *Save
   in the system keychain* the new password replaces the credential's, for
   every session using it.
-- Passwords are kept like session passwords: in the system keychain, or
-  encrypted with the [master password](passwords-and-data.md#master-password).
+- Passwords are kept in the system keychain, never in the session database.
   Credentials are not part of session exports: on another computer the
   sessions arrive with their own user name.
 - Deleting a credential deletes its password; its sessions go back to their
   own user name.
-- *Connect as…* another user never uses or replaces the credential's
-  password.
+- *Connect as…* another user does not use or replace the credential's
+  password, unless you tick **Save as this session's user name**.
 
 ## Open from a shortcut or a script
 

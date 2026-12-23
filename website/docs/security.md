@@ -29,11 +29,11 @@ Please report security issues **privately** through GitHub:
   on a command line.
 - Without a working credential store, passwords are asked each time and
   never persisted.
-- With a **master password** (optional), saved passwords are encrypted
-  before they reach the keychain (XChaCha20-Poly1305 under a random key,
-  which is itself encrypted with a key derived from the master password by
-  Argon2id). The key exists in memory only while unlocked; saved passwords
-  can lock again after a chosen idle time.
+- With a **master password** (optional), the saved passwords of sessions and
+  the proxy are encrypted before they reach the keychain (XChaCha20-Poly1305
+  under a random key, which is itself encrypted with a key derived from the
+  master password by Argon2id). The key exists in memory only while
+  unlocked; saved passwords can lock again after a chosen idle time.
 - A **portable copy** has no keychain to use: it keeps passwords in its own
   folder, and only with a master password, encrypted as above.
 

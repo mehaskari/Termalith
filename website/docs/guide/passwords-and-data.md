@@ -32,9 +32,10 @@ each time and never written to disk.
 
 ## Master password
 
-**Settings → Master password** adds a second lock: saved passwords stay in
-the system keychain, but encrypted with a key that only your master
-password opens (Argon2id and XChaCha20-Poly1305, standard algorithms).
+**Settings → Master password** adds a second lock: the saved passwords of
+your sessions and the proxy stay in the system keychain, but encrypted with
+a key that only your master password opens (Argon2id and XChaCha20-Poly1305,
+standard algorithms).
 
 - **Settings → Lock saved passwords after** locks them again after a
   chosen time without keyboard or mouse use in Termalith; the unlock
@@ -42,8 +43,7 @@ password opens (Argon2id and XChaCha20-Poly1305, standard algorithms).
 - It needs at least 8 characters. Termalith asks for it at startup. Skip the
   question (**Not now**) and servers ask for their passwords as if none were
   saved.
-- **Lock now** forgets the key until you unlock again. Saved passwords
-  include those of shared credentials and the proxy.
+- **Lock now** forgets the key until you unlock again.
 - A forgotten master password cannot be recovered. **Forgot the master
   password?** deletes the saved passwords so you can start over; your
   sessions are kept.

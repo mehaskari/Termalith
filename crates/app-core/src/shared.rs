@@ -5,16 +5,16 @@
 //! Export files never contain passwords.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
+use credential_store::CredentialRef;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 use crate::AppError;
 use crate::folders::normalize_folder;
 use crate::sessions::{
-    Icon, S3Options, SessionId, SessionStore, appearance_json, auth_columns, now, tags_json,
+    Icon, S3Options, SerialOptions, SessionId, SessionStore, appearance_json, auth_columns, now,
+    tags_json,
 };
 use crate::settings::{MAX_IMPORT_BYTES, parse_export};
 
@@ -115,30 +115,17 @@ impl SessionStore {
 
     /// Removes a source and its sessions; returns their credentials so the
     /// caller can delete saved passwords.
-    pub fn remove_shared_source(
-        &self,
-        id: &str,
-    ) -> Result<Vec<credential_store::CredentialRef>, AppError> {
-        let creds: Vec<String> = {
-            let conn = self.conn();
-            let mut stmt = conn.prepare(
-                "SELECT credential_ref FROM sessions WHERE shared_source = ?1 AND credential_ref IS NOT NULL",
-            )?;
-            let rows = stmt.query_map([id], |r| r.get(0))?;
-            rows.collect::<Result<_, _>>()?
-        };
+    pub fn remove_shared_source(&self, id: &str) -> Result<Vec<CredentialRef>, AppError> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let creds = secrets_of(&tx, id)?;
         tx.execute("DELETE FROM sessions WHERE shared_source = ?1", [id])?;
         let n = tx.execute("DELETE FROM shared_sources WHERE id = ?1", [id])?;
         tx.commit()?;
         if n == 0 {
             return Err(AppError::NotFound);
         }
-        Ok(creds
-            .iter()
-            .filter_map(|c| credential_store::CredentialRef::parse(c).ok())
-            .collect())
+        Ok(creds)
     }
 
     fn source(&self, id: &str) -> Result<(String, Location), AppError> {
@@ -154,12 +141,16 @@ impl SessionStore {
     }
 
     /// Replaces a source's sessions with the file's. Sessions keep their id
-    /// (matched by name), so saved passwords and favorites stay.
-    pub fn apply_shared(&self, id: &str, json: &str) -> Result<usize, AppError> {
+    /// (matched by name), so favorites stay, and saved passwords as long as
+    /// they would go to the same place: whoever can change the file must not
+    /// be able to send a saved password to another server or in plain text.
+    /// The secrets no session uses any more are returned for deletion.
+    pub fn apply_shared(&self, id: &str, json: &str) -> Result<Applied, AppError> {
         let (label, _) = self.source(id)?;
         let mut entries = parse_export(json)?;
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let before = secrets_of(&tx, id)?;
         let existing: Vec<(String, String)> = {
             let mut stmt = tx.prepare("SELECT id, name FROM sessions WHERE shared_source = ?1")?;
             let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -191,7 +182,10 @@ impl SessionStore {
                         "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
                          key_path = ?7, folder = ?8, updated_at = ?9, jump_session_id = NULL, protocol = ?10,
                          domain = ?11, tags = ?12, forward_agent = ?13, x11_forward = ?14,
-                         startup_command = ?15, files_only = ?16, mosh = ?17, appearance = ?18, icon = ?19, s3 = ?20, legacy_ssh = ?21, telnet_login = ?22, implicit_tls = ?23
+                         startup_command = ?15, files_only = ?16, mosh = ?17, appearance = ?18, icon = ?19, s3 = ?20, legacy_ssh = ?21, telnet_login = ?22, implicit_tls = ?23,
+                         serial = ?24, keepalive_seconds = ?25, direct = ?26,
+                         credential_ref = CASE WHEN protocol = ?10 AND host = ?3 COLLATE NOCASE
+                            AND port = ?4 AND auth_kind = ?6 THEN credential_ref END
                          WHERE id = ?1",
                         params![
                             sid, input.name.trim(), input.host.trim(), input.port, input.username,
@@ -199,7 +193,8 @@ impl SessionStore {
                             tags_json(&input.tags), input.forward_agent, input.x11_forward,
                             input.startup_command, input.files_only, input.mosh,
                             appearance_json(&input.appearance), Icon::to_json(&input.icon),
-                            S3Options::to_json(&input.s3), input.legacy_ssh, input.telnet_login, input.implicit_tls
+                            S3Options::to_json(&input.s3), input.legacy_ssh, input.telnet_login, input.implicit_tls,
+                            SerialOptions::to_json(&input.serial), input.keepalive_seconds, input.direct
                         ],
                     )?;
                     sid.clone()
@@ -209,15 +204,17 @@ impl SessionStore {
                     tx.execute(
                         "INSERT INTO sessions (id, name, host, port, username, auth_kind, key_path, folder,
                          created_at, updated_at, protocol, domain, tags, forward_agent, x11_forward,
-                         startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                         startup_command, files_only, mosh, appearance, icon, shared_source, s3, legacy_ssh, telnet_login, implicit_tls,
+                         serial, keepalive_seconds, direct)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
                         params![
                             sid, input.name.trim(), input.host.trim(), input.port, input.username,
                             kind, key, input.folder, t, input.protocol.column(), input.domain,
                             tags_json(&input.tags), input.forward_agent, input.x11_forward,
                             input.startup_command, input.files_only, input.mosh,
                             appearance_json(&input.appearance), Icon::to_json(&input.icon), id,
-                            S3Options::to_json(&input.s3), input.legacy_ssh, input.telnet_login, input.implicit_tls
+                            S3Options::to_json(&input.s3), input.legacy_ssh, input.telnet_login, input.implicit_tls,
+                            SerialOptions::to_json(&input.serial), input.keepalive_seconds, input.direct
                         ],
                     )?;
                     sid
@@ -250,8 +247,12 @@ impl SessionStore {
             "UPDATE shared_sources SET synced_at = ?2, last_error = NULL WHERE id = ?1",
             params![id, t],
         )?;
+        let after = secrets_of(&tx, id)?;
         tx.commit()?;
-        Ok(kept.len())
+        Ok(Applied {
+            sessions: kept.len(),
+            unused: before.into_iter().filter(|c| !after.contains(c)).collect(),
+        })
     }
 
     fn record_error(&self, id: &str, error: &str) {
@@ -263,7 +264,7 @@ impl SessionStore {
 
     /// Reads every source and applies it (blocking: run off the UI thread).
     /// A source that cannot be read keeps its last sessions.
-    pub fn sync_shared(&self, user_agent: &str) -> Vec<(String, Result<usize, String>)> {
+    pub(crate) fn sync_shared(&self, user_agent: &str) -> Vec<(String, Result<Applied, String>)> {
         let sources = self.shared_sources().unwrap_or_default();
         sources
             .into_iter()
@@ -280,6 +281,27 @@ impl SessionStore {
     }
 }
 
+/// What reading a shared file changed.
+#[derive(Debug)]
+pub struct Applied {
+    pub sessions: usize,
+    /// Saved passwords of sessions that are gone or lead elsewhere now.
+    pub unused: Vec<CredentialRef>,
+}
+
+/// The saved secrets of a source's sessions.
+fn secrets_of(conn: &rusqlite::Connection, id: &str) -> Result<Vec<CredentialRef>, AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT credential_ref FROM sessions WHERE shared_source = ?1 AND credential_ref IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
+    Ok(rows
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .filter_map(|c| CredentialRef::parse(c).ok())
+        .collect())
+}
+
 fn read_location(location: &Location, user_agent: &str) -> Result<String, AppError> {
     match location {
         Location::File(path) => {
@@ -293,20 +315,7 @@ fn read_location(location: &Location, user_agent: &str) -> Result<String, AppErr
         }
         Location::Https(url) => {
             check_url(url)?;
-            use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-            let tls = TlsConfig::builder()
-                .provider(TlsProvider::Rustls)
-                .root_certs(RootCerts::WebPki)
-                .unversioned_rustls_crypto_provider(Arc::new(
-                    rustls::crypto::aws_lc_rs::default_provider(),
-                ))
-                .build();
-            let agent = ureq::Agent::config_builder()
-                .tls_config(tls)
-                .timeout_global(Some(Duration::from_secs(15)))
-                .user_agent(user_agent)
-                .build()
-                .new_agent();
+            let agent = crate::updates::https_agent(user_agent);
             let net = |e: ureq::Error| AppError::Network(format!("could not read {url}: {e}"));
             let mut resp = agent.get(url).call().map_err(net)?;
             resp.body_mut()
@@ -342,7 +351,8 @@ mod tests {
         assert_eq!(
             store
                 .apply_shared(&src, &file(&format!("{via},{JUMP}")))
-                .unwrap(),
+                .unwrap()
+                .sessions,
             2
         );
         let all = store.list().unwrap();
@@ -365,7 +375,10 @@ mod tests {
         assert!(store.delete(&web.id).is_err());
         // A refresh keeps the id, changes fields and drops removed sessions.
         let changed = WEB.replace("10.0.0.5", "10.0.0.6");
-        assert_eq!(store.apply_shared(&src, &file(&changed)).unwrap(), 1);
+        assert_eq!(
+            store.apply_shared(&src, &file(&changed)).unwrap().sessions,
+            1
+        );
         let again = store.list().unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].id, web.id);
@@ -376,6 +389,84 @@ mod tests {
         assert_eq!(store.list().unwrap().len(), 1);
         store.remove_shared_source(&src).unwrap();
         assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_saved_password_never_follows_to_another_server() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        let base = WEB.replace(r#"{"kind":"agent"}"#, r#"{"kind":"password"}"#);
+        let saved = |changed: &str| {
+            store.apply_shared(&src, &file(&base)).unwrap();
+            let id = store.list().unwrap()[0].id.clone();
+            let cred = CredentialRef::generate().unwrap();
+            store.set_credential(&id, Some(&cred)).unwrap();
+            let unused = store.apply_shared(&src, &file(changed)).unwrap().unused;
+            let after = store.list().unwrap();
+            assert_eq!((after.len(), &after[0].id), (1, &id));
+            let kept = after[0].credential.is_some();
+            assert_eq!(unused, if kept { vec![] } else { vec![cred] });
+            kept
+        };
+        // The same server: kept.
+        assert!(saved(&base));
+        assert!(saved(&base.replace("Prod", "Staging")));
+        // Another server or service, or without encryption: gone.
+        for (from, to) in [
+            ("10.0.0.5", "203.0.113.9"),
+            (r#""port":22"#, r#""port":2222"#),
+            (
+                r#""username""#,
+                r#""protocol":"telnet","telnetLogin":true,"username""#,
+            ),
+            (r#""username""#, r#""protocol":"ftp","username""#),
+        ] {
+            let changed = base.replace(from, to);
+            assert_ne!(changed, base);
+            assert!(!saved(&changed), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_session_removed_from_the_file_gives_up_its_password() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        store.apply_shared(&src, &file(WEB)).unwrap();
+        let id = store.list().unwrap()[0].id.clone();
+        let cred = CredentialRef::generate().unwrap();
+        store.set_credential(&id, Some(&cred)).unwrap();
+        let applied = store.apply_shared(&src, &file(JUMP)).unwrap();
+        assert_eq!((applied.sessions, applied.unused), (1, vec![cred]));
+    }
+
+    #[test]
+    fn serial_settings_keepalive_and_direct_are_taken_over() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        // First new, then changed.
+        for (baud, keepalive) in [(9600, 30), (115_200, 60)] {
+            let console = format!(
+                r#"{{"name":"console","host":"/dev/ttyUSB0","port":1,"username":"","auth":{{"kind":"password"}},"folder":null,"protocol":"serial","serial":{{"baudRate":{baud},"dataBits":8,"parity":"none","stopBits":1,"flowControl":"none"}}}}"#
+            );
+            let web = WEB.replace(
+                r#""username""#,
+                &format!(r#""keepaliveSeconds":{keepalive},"direct":true,"username""#),
+            );
+            let json = file(&format!("{console},{web}"));
+            assert_eq!(store.apply_shared(&src, &json).unwrap().sessions, 2);
+            let all = store.list().unwrap();
+            let named = |n: &str| all.iter().find(|s| s.input.name == n).unwrap();
+            let serial = named("console").input.serial.clone().unwrap();
+            assert_eq!(serial.baud_rate, baud);
+            assert_eq!(named("web-01").input.keepalive_seconds, Some(keepalive));
+            assert!(named("web-01").input.direct);
+        }
     }
 
     #[test]

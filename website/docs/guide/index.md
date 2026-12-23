@@ -21,13 +21,13 @@ source (MIT) and works the same on macOS, Windows and Linux.
 
 | Topic | What you will find |
 |---|---|
-| [Sessions](sessions.md) | Saving connections, folders, favorites, tags, search, icons, shared session files, import from MobaXterm and `~/.ssh/config`, export |
+| [Sessions](sessions.md) | Saving connections, shared credentials, editing many at once, folders and their order, favorites, tags, search, icons, shared session files, import from MobaXterm, PuTTY, FileZilla and `~/.ssh/config`, export |
 | [SSH](ssh.md) | Passwords, keys, agent, one-time codes, host keys, jump hosts, proxies, tunnels, X11 and agent forwarding, Mosh, key manager, server monitor |
-| [Terminals](terminals.md) | Tabs, split panes, broadcast typing (also to a whole folder), command palette, snippets, macros, logs, find, colors and fonts |
+| [Terminals](terminals.md) | Tabs, reconnect, separate windows, split panes, broadcast typing (also to a whole folder), snippets, macros, logs, the right-click menu, find, colors and fonts |
 | [Files](files.md) | SFTP panel and file browser, FTP, FTPS and S3, browsing as root, uploads and downloads, editing remote files, compare |
 | [Remote desktop](remote-desktop.md) | RDP and VNC inside Termalith or in your own client, certificates, tunnels |
 | [Serial, Telnet and network tools](serial-telnet-tools.md) | Consoles for devices, ping, traceroute, port scan, LAN scan, bandwidth test, DNS, subnet calculator, Wake-on-LAN, built-in file servers |
-| [Passwords and your data](passwords-and-data.md) | Keychain, master password, portable copy, where data is stored, what is never sent |
+| [Passwords and your data](passwords-and-data.md) | Keychain, master password, portable copy, where data is stored, backup and moving to another computer, what is never sent |
 | [Settings](settings.md) | Every setting and what it does |
 | [Keyboard shortcuts](shortcuts.md) | Shortcuts for macOS, Windows and Linux, keyboard-only use |
 | [Coming from MobaXterm](mobaxterm.md) | Moving your sessions, where to find each feature, what is different |

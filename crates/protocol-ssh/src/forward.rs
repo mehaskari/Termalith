@@ -17,6 +17,8 @@ use crate::{SshError, SshSession};
 
 /// Simultaneous connections accepted per forward; further ones are closed.
 pub const MAX_FORWARD_CONNECTIONS: usize = 256;
+/// Pause after a failed accept.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const SOCKS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +85,12 @@ pub async fn start_forward(
                 () = c.cancelled() => break,
                 r = listener.accept() => match r {
                     Ok(x) => x,
-                    Err(_) => continue,
+                    // Out of file handles, for example: it fails again at
+                    // once, so do not spin.
+                    Err(_) => {
+                        tokio::time::sleep(ACCEPT_RETRY).await;
+                        continue;
+                    }
                 },
             };
             if s.active.load(Ordering::Relaxed) >= MAX_FORWARD_CONNECTIONS {

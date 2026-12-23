@@ -27,7 +27,7 @@ pub enum DesktopError {
     #[error("invalid {field}: {reason}")]
     Invalid { field: &'static str, reason: String },
     #[error(
-        "no {protocol} client found (looked in: {checked}); install one, or turn on \"Show RDP and VNC sessions inside Termalith\" in Settings"
+        "no {protocol} client found (looked in: {checked}); install one, or turn on \"Show RDP and VNC inside Termalith\" in Settings"
     )]
     NoClient {
         protocol: &'static str,
@@ -92,7 +92,12 @@ impl DesktopTarget {
         if h.is_empty()
             || h.len() > 253
             || h.starts_with('-')
-            || h.chars().any(|c| c.is_whitespace() || c.is_control())
+            // Viewers read more than a host from this argument: TigerVNC
+            // takes `name=value` as a setting (`via=…` starts ssh), others
+            // take a file name.
+            || !h
+                .chars()
+                .all(|c| c.is_alphanumeric() || ".-_:%[]".contains(c))
         {
             return Err(DesktopError::Invalid {
                 field: "host",
@@ -601,6 +606,35 @@ mod tests {
         t = target(Protocol::Rdp);
         t.username = Some("a\nfull address:s:evil".into());
         assert!(t.validate().is_err(), "newlines could inject .rdp settings");
+    }
+
+    #[test]
+    fn the_host_is_only_ever_a_host() {
+        let mut t = target(Protocol::Vnc);
+        for bad in [
+            "via=-oProxyCommand=x",
+            "PasswordFile=/tmp/x",
+            "/tmp/evil.tigervnc",
+            "user@srv",
+            "srv?x",
+            "srv;x",
+            "a b",
+            "",
+        ] {
+            t.host = bad.into();
+            assert!(t.validate().is_err(), "{bad:?}");
+        }
+        for ok in [
+            "srv",
+            "srv_1.example.com",
+            "10.0.0.1",
+            "fe80::1%en0",
+            "[2001:db8::1]",
+            "bücher.example",
+        ] {
+            t.host = ok.into();
+            assert!(t.validate().is_ok(), "{ok:?}");
+        }
     }
 
     #[test]

@@ -16,6 +16,12 @@ Choose **Authentication** in the session dialog:
 - **SSH agent:** uses the keys loaded in your running `ssh-agent` (on
   Windows, the OpenSSH Authentication Agent service).
 
+**Username** may stay empty: Termalith then asks for it at every connection
+and can keep it. **Connect as…** in a session's menu logs in as another user
+once. When many devices share one login, use a **Credential**. All three:
+[Sessions](sessions.md#create-edit-connect) and
+[Shared credentials](sessions.md#shared-credentials).
+
 Servers that ask extra questions, such as a PAM password prompt or a
 **one-time code** from an authenticator app, show them in a dialog. A
 password you already entered is reused for a plain password prompt; codes
@@ -50,7 +56,8 @@ offer work without asking.
 
 - **Jump host:** in the session dialog choose **Connect via (jump host)**
   and another saved SSH session. Every hop's host key is checked. The jump
-  host must log in without questions (a saved password, a key or the agent).
+  host must log in without questions: with a saved user name and a saved
+  password, a key or the agent. A jump host can have its own jump host.
 - **Proxy:** [Settings](settings.md) → *Proxy* sends SSH and Telnet
   connections through a SOCKS5 or HTTP CONNECT proxy, optionally with a user
   name and password (kept in the system keychain). Only the first hop goes
@@ -60,10 +67,14 @@ offer work without asking.
 - **Connect directly, without the proxy in Settings** (session →
   *Connection options*) lets one session skip the proxy, e.g. servers on
   your own network while everything else goes through it. FTP, FTPS and S3
-  sessions cannot use the proxy; with this ticked they connect even while
-  a proxy is set.
+  sessions cannot use the proxy and refuse to connect while one is set; with
+  this ticked they connect directly. RDP and VNC never use the proxy, except
+  through a jump host that does.
 
 ## Per-session options
+
+In the session dialog under **Connection options** and **Look: icon, colors
+and font**:
 
 - **SSH keepalive:** *As in Settings* (the default) or a value for this
   session only, e.g. *Every 15 s* for a server behind a strict firewall, or
@@ -96,7 +107,8 @@ offer work without asking.
 
 If a connection drops (not when you type `exit`), the tab shows *Connection
 lost. Reconnecting in 5 s…* with **Cancel**. Turn it off in
-[Settings](settings.md) with *Reconnect SSH tabs automatically*.
+[Settings](settings.md#connections) with *Reconnect automatically*. If a tab
+looks connected but hangs, right-click it and choose **Reconnect**.
 
 ## Tunnels
 
@@ -139,7 +151,7 @@ and not saved. Jump hosts and forwarding are not available with Mosh.
 
 ## Server monitor
 
-Turn on *Show a server monitor under SSH terminals* in
+Turn on *Server monitor under SSH terminals* in
 [Settings](settings.md) to see CPU, load, memory, the root disk and network
 rate under the active SSH tab. It runs a read-only command on the server
 every 3 seconds and works on Linux, macOS and FreeBSD servers; on others

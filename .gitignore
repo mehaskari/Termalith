@@ -8,9 +8,15 @@ apps/desktop/src-tauri/gen/
 .env.*
 !.env.example
 
-# Project documentation stays local; only the README is published.
+# Internal project documentation stays local. Published: the README, the
+# contributor and security notes for GitHub, and one build input.
 *.md
 !README.md
+!/CONTRIBUTING.md
+!/.github/SECURITY.md
+!/.github/pull_request_template.md
+# Appended to the third-party page by scripts/third-party-licenses.sh.
+!/scripts/third-party-extra.md
 # The public website and its documentation are published.
 !website/**/*.md
 /site

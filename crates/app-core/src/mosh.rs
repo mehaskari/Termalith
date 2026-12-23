@@ -54,6 +54,19 @@ pub fn mosh_command(input: &SessionInput, mosh: &Path) -> Result<ShellSpec, AppE
     if input.protocol != SessionProtocol::Ssh || !input.mosh {
         return Err(AppError::invalid("session", "not a Mosh session"));
     }
+    // mosh passes the host on to an ssh ProxyCommand (`%h`), which runs in a
+    // shell; OpenSSH checks it only since 9.6 (CVE-2023-51385).
+    if !input
+        .host
+        .trim()
+        .chars()
+        .all(|c| c.is_alphanumeric() || ".-_:%[]".contains(c))
+    {
+        return Err(AppError::invalid(
+            "host",
+            "not a valid host name or address",
+        ));
+    }
     let mut ssh = vec!["ssh".to_owned(), "-p".to_owned(), input.port.to_string()];
     if let AuthMethod::KeyFile { path } = &input.auth {
         ssh.push("-i".to_owned());
@@ -143,6 +156,20 @@ mod tests {
             path: std::env::temp_dir().join("it's"),
         };
         assert!(mosh_command(&s, Path::new("mosh")).is_err());
+    }
+
+    #[test]
+    fn a_host_cannot_carry_shell_commands() {
+        for bad in ["x;id", "x$(id)", "x`id`", "x|id", "x&id", "x>f", "a/b"] {
+            let mut s = session();
+            s.host = bad.into();
+            assert!(mosh_command(&s, Path::new("mosh")).is_err(), "{bad}");
+        }
+        for ok in ["edge", "edge_1.example.com", "10.0.0.1", "fe80::1%en0"] {
+            let mut s = session();
+            s.host = ok.into();
+            assert!(mosh_command(&s, Path::new("mosh")).is_ok(), "{ok}");
+        }
     }
 
     #[test]

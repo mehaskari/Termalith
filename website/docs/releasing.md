@@ -1,3 +1,7 @@
+---
+description: Build Termalith from source on macOS, Windows or Linux, verify a download, and how releases are built, tested and documented.
+---
+
 # Building and releasing
 
 ## Verify a download
@@ -6,12 +10,12 @@ Every release has a `SHA256SUMS.txt` file next to the installers. Compare
 the checksum of the file you downloaded with the line for its name:
 
 ```bash
-shasum -a 256 Termalith_0.5.0_aarch64.dmg        # macOS
-sha256sum Termalith_0.5.0_amd64.AppImage         # Linux
+shasum -a 256 Termalith_<version>_aarch64.dmg        # macOS
+sha256sum Termalith_<version>_amd64.AppImage         # Linux
 ```
 
 ```powershell
-Get-FileHash .\Termalith_0.5.0_x64-setup.exe     # Windows (PowerShell)
+Get-FileHash .\Termalith_<version>_x64-setup.exe     # Windows (PowerShell)
 ```
 
 Installers are not code-signed yet, so the checksum is the way to confirm
@@ -61,16 +65,21 @@ dependency are pinned (`rust-toolchain.toml`, `Cargo.lock`,
 `pnpm-lock.yaml`), and the workflow actions are pinned to commits.
 
 1. Make sure `main` is green in CI.
-2. Set the version in `Cargo.toml` (workspace), `apps/desktop/package.json`
-   and `apps/desktop/src-tauri/tauri.conf.json`.
+2. Set the version in `Cargo.toml` (workspace), `apps/desktop/package.json`,
+   `apps/desktop/src-tauri/tauri.conf.json` and twice in
+   `website/overrides/home.html` (`softwareVersion` and the line under the
+   headline).
 3. Move the *Unreleased* entries in the changelog under the new version.
 4. If dependencies changed, regenerate the license notices with
-   `scripts/third-party-licenses.sh`.
+   `scripts/third-party-licenses.sh`. It adds the notices of the programs
+   that only the Windows installers contain from
+   `scripts/third-party-extra.md`.
 5. Merge, then tag the merge commit and push the tag:
-   `git tag v0.5.0 && git push origin v0.5.0`.
-6. The workflow builds every installer and creates a **draft** GitHub
-   Release with the installers and `SHA256SUMS.txt`. Tags with a suffix
-   (`v0.5.0-rc.4`) become pre-releases; plain tags (`v0.5.0`) do not.
+   `git tag v1.2.3 && git push origin v1.2.3`.
+6. The workflow builds every installer, installs and starts each one, and
+   creates a **draft** GitHub Release with the installers and
+   `SHA256SUMS.txt`. Tags with a suffix (`v1.2.3-rc.1`) become
+   pre-releases; plain tags (`v1.2.3`) do not.
 7. Install at least the builds you can test, check the release notes, then
    publish the draft.
 
@@ -79,6 +88,12 @@ certificate) and automatic updates are not set up yet. The app's
 **Check for updates** compares the running version with the latest
 published release and links to it; it never downloads or installs
 anything by itself.
+
+**Programs in the Windows installers.** Microsoft Coreutils (Unix commands)
+and yserver (X server) are downloaded by the workflow, pinned to a version
+and SHA-256 in `scripts/fetch-coreutils.ps1` and `scripts/fetch-yserver.ps1`.
+Dependabot does not see them: check for new versions before a release, and
+update `scripts/third-party-extra.md` with them.
 
 ## Keeping the documentation current
 

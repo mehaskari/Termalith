@@ -1,5 +1,5 @@
 ---
-description: Save and organize connections in Termalith — session types, folders, favorites, tags, search, Quick connect, and import from MobaXterm, PuTTY, FileZilla, OpenSSH config and JSON.
+description: Save and organize connections in Termalith — session types, shared credentials, bulk edit, folders, favorites, tags, search, Quick connect, and import from MobaXterm, PuTTY, FileZilla, OpenSSH config and JSON.
 ---
 
 # Sessions
@@ -27,8 +27,10 @@ rail on the left (**Local**, **Serial**) or the Home screen.
 ## Create, edit, connect
 
 - **+** next to *Sessions* creates a session; hovering a row shows ☆
-  (favorite), ⇅ (browse files, for SSH), ✎ (edit) and ⋯ (more: duplicate,
-  move, delete).
+  (favorite), *Browse files* (for SSH), ✎ (edit) and ⋯ (more). The same
+  menu opens with a right-click: *Connect*, *Connect as…*, *Browse files
+  (SFTP)*, *Edit…*, *Duplicate*, *Add to favorites*, *Move to folder…*,
+  *Forget saved password* and *Delete…*.
 - Click a session, or select it and press <kbd>Enter</kbd>, to connect.
 - **Select several sessions:** <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+click adds
   or removes a session, <kbd>Shift</kbd>+click selects a range. A bar above
@@ -36,20 +38,24 @@ rail on the left (**Local**, **Serial**) or the Home screen.
   port, folder or credential, or adds tags, all at once (only ticked fields
   change). Right-click a selected session (or **More**) for *Connect all*,
   *Open all and type into them at once*, *Delete N sessions…* and *Clear
-  selection*; <kbd>Esc</kbd> clears it too.
+  selection*; <kbd>Esc</kbd> in the list clears it too. Sessions from a
+  [shared file](#shared-session-files-team) are read-only, so edit and
+  delete leave them out.
 - **User name optional for SSH:** leave *Username* empty and Termalith
   asks *Log in to … as:* each time you connect. Tick **Save as this
   session's user name** to keep the name you type.
 - **Connect as…** in a session's menu (right-click or ⋯) logs in to an SSH
   session as another user for this connection only, without editing the
   session; the tab shows `user@session`. The session's saved password is
-  not used or replaced for the other user, unless you tick **Save as this
-  session's user name**.
-- **Connect** in the rail (quick connect) connects without saving. The host field accepts
-  `user@host:port` or an ssh command such as `ssh -p 2222 -l root web1`
-  or `ssh -i ~/.ssh/id_ed25519 me@web1`.
-- **Type a connection in the command palette:** press
-  <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd> and type e.g.
+  not used for the other user. Tick **Save as this session's user name** to
+  keep the new name: the old password is then removed, and a session with a
+  [shared credential](#shared-credentials) stops using it.
+- **Connect** in the rail (*Quick connect*) opens an SSH terminal without
+  saving it. The host field accepts `user@host:port` or an ssh command such
+  as `ssh -p 2222 -l root web1` or `ssh -i ~/.ssh/id_ed25519 me@web1`.
+- **Type a connection** on the Home screen or in the command palette
+  (<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS,
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> on Windows and Linux), e.g.
   `ssh me@10.0.0.5`, `telnet 10.0.0.254 23`, `mosh me@box`,
   `sftp me@files`, `rdp admin@win`, `vnc 192.168.1.40` or a URL such as
   `ssh://me@host:2222`. **Connect** opens SSH at once (not saved); the
@@ -67,16 +73,27 @@ changes, you change it in one place.
   password* keeps the saved one, and *Forget the saved password* removes it.
 - A session using a credential logs in with the credential's user name and
   password instead of its own (the *Username* field shows the credential's).
-  It works for SSH, Telnet automatic login, FTP/FTPS, S3, RDP and VNC; Mosh
-  sessions log in with their own ssh.
+  It works for SSH, FTP/FTPS, S3 (user name = access key ID, password =
+  secret access key), RDP and VNC, and for Telnet when *Log in
+  automatically* is ticked. Mosh and serial sessions have none. A remote
+  desktop client outside Termalith gets only the user name and asks for the
+  password itself.
+- To give many sessions the same credential, select them and use **Edit… →
+  Credential** ([above](#create-edit-connect)).
 - If the saved password is missing or refused, Termalith asks; with *Save
   in the system keychain* the new password replaces the credential's, for
   every session using it.
 - Passwords are kept like session passwords: in the system keychain, or
   encrypted with the [master password](passwords-and-data.md#master-password).
-  Credentials are not part of session exports.
+  Credentials are not part of session exports: on another computer the
+  sessions arrive with their own user name (S3 and Telnet sessions without
+  one get the credential's, which they need).
+- A session with a **key file** takes only the user name from the credential;
+  the key's passphrase is saved with the session.
 - Deleting a credential deletes its password; its sessions go back to their
   own user name.
+- *Connect as…* another user does not use or replace the credential's
+  password.
 
 ## Open from a shortcut or a script
 
@@ -85,34 +102,41 @@ Home screen):
 
 | Switch | Opens |
 |---|---|
-| `--session "web-01"` | the saved session with that name |
+| `--session "web-01"` (or `-s`) | the saved session with that name |
 | `--folder "Production/DB"` | every session in that folder and its subfolders |
-| `ssh://me@10.0.0.5:2222` (also `telnet://`, `rdp://`, `vnc://`, `sftp://`, `ftp://`) | that connection, like the command palette |
+| `ssh://me@10.0.0.5:2222` (also `mosh://`, `sftp://`, `ftp://`, `ftps://`, `telnet://`, `rdp://`, `vnc://`) | that connection, like the command palette: SSH at once, the others as a filled-in **New session** |
 | `--connect "ssh -p 2222 me@host"` | a typed connection |
 | `--local` | a local terminal with your preferred shell |
 
 Examples: on Windows, copy the Termalith shortcut, open **Properties** and
 add `--session "web-01"` after the path in **Target**; on macOS
 `open -a Termalith --args --folder Production`; on Linux
-`termalith --session web-01`. Switches apply when Termalith starts; a
-running Termalith is not reused.
+`termalith-desktop --session web-01` (or the AppImage's file name). Switches
+apply when Termalith starts; a running Termalith is not reused.
 
 ## Folders
 
 - Create one with the folder button next to *Sessions*, or right-click the
   list.
 - Right-click a folder (or its **⋯**) for **New session here**, **New
-  subfolder**, **Rename**, **Open all** and **Delete folder** (only when it
-  holds no sessions).
+  subfolder**, **Open all**, **Open all and type into them at once…**,
+  **Export folder…**, **Icon…**, **Rename**, **Move to folder…** and
+  **Delete folder** (only when it holds no sessions). **Sort by name**
+  appears after you [sorted by hand](#your-own-order).
 - Drag a session or a whole folder onto another folder to move it, or onto
   empty space to move it to the top level. **Move to folder…** in the menu
   does the same without a mouse.
-- **Your own order:** drag a session onto another session to put it just
-  above or below it (a line shows where); that folder then keeps your
-  order, and sessions you add later come after the placed ones, by name.
-  **Sort by name** in the folder's menu goes back to alphabetical order.
 - In the session dialog, the **Folder** field suggests existing folders;
   `/` makes subfolders, e.g. `Production/DB`.
+
+### Your own order
+
+Sessions are sorted by name until you place them yourself: drag a session
+onto another one to put it just above or below it (a line shows where).
+That folder then keeps your order, and sessions you add later come after
+the placed ones, by name. **Sort by name** in the folder's menu goes back
+to alphabetical order. Dragging is off while the search box has text, and
+the order is not part of session exports.
 
 ## Icons
 
@@ -148,15 +172,18 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
 `https://` address and click **Add address**.
 
 - Its sessions appear under that folder, marked *shared*. They are
-  read-only: **Duplicate as my session** makes your own editable copy.
+  read-only: **Duplicate as my session** makes your own editable copy. A
+  shared credential cannot be set on them.
 - Termalith reads the file again at every start (and on **Refresh now**).
   Changed sessions are updated, removed ones disappear; a file that cannot
   be read keeps the last list and Settings shows why.
 - Export files never contain passwords. A password you save for a shared
-  session stays on your computer and survives refreshes; favorites too.
+  session stays on your computer and is kept when the file is read again. If
+  the file changes the session's address, port, protocol or kind of login,
+  Termalith asks for the password again. Favorites are always kept.
 - Only `https://` addresses are accepted, so the list cannot be changed on
-  the way. **Remove** drops the source, its sessions and their saved
-  passwords.
+  the way; up to 10 files or addresses. **Remove** drops the source, its
+  sessions and their saved passwords.
 
 ## Import and export
 
@@ -174,7 +201,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   icon they have; the same name in different folders gives one session per
   folder. An SSH session without a user name is imported without one;
   Termalith asks for it when you connect. Serial and other kinds
-  are listed as not imported.
+  are listed as not imported; for a serial console create a **Serial**
+  session.
 - **PuTTY:** on Windows run
   `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg`, open
   `putty.reg` in a text editor and paste its contents. SSH and Telnet
@@ -189,11 +217,15 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   over TLS if available" become FTPS (change them to FTP if the server has
   no TLS); implicit FTPS sites become FTPS with *Implicit TLS*. Passwords in the file
   are not imported.
-- **Export sessions…** writes all sessions as JSON, to back them up or move
-  them to another computer. Exports never contain passwords or keychain
-  references.
+- **Export sessions…** writes all sessions as JSON to your Downloads folder
+  and shows the text to copy. Exports never contain passwords or keychain
+  references, nor credentials, snippets, macros, settings, folder icons or
+  your own order. To keep or move everything, copy the data folder instead:
+  [Backup and moving to another computer](passwords-and-data.md#backup-and-moving-to-another-computer).
 - **Export folder…** in a folder's menu (right-click the folder) exports
   only that folder and its subfolders, e.g. to send a colleague the devices
   of one site. The copy in Downloads is named after the folder.
+- **Importing a Termalith export** skips a session if one with the same name
+  is already in the same folder; the summary says which.
 
 Files up to 5 MiB can be imported.

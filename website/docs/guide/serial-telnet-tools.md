@@ -7,14 +7,23 @@ description: Serial consoles, Telnet and the built-in network tools of Termalith
 ## Serial consoles
 
 **Serial** in the rail on the left opens a console on a COM port (Windows)
-or `/dev/tty…` device (macOS, Linux). Choose the port, speed, data bits,
-parity, stop bits and flow control; 9600 8N1 is the usual setting for
-network equipment. On Linux your user usually has to be in the `dialout`
-group (`sudo usermod -aG dialout $USER`, then log in again).
+or a `/dev/…` device (macOS, Linux). Choose the port, **Baud rate**, data
+bits, parity, stop bits and flow control; 9600 8N1 without flow control, the
+default, is the usual setting for network equipment. **⟳** looks for ports
+again after you plug in an adapter. On macOS pick the `/dev/cu.…` name of the
+adapter (listed first). On Linux your user usually has to be in the
+`dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
 
 To keep a console in the session list, create a session of type
 **Serial**: the same settings, saved with a name, folder, tags and icon.
-Clicking it opens the console at once.
+Clicking it opens the console at once. A saved session also accepts a speed
+that is not in the list.
+
+If the adapter was unplugged or the console hangs, right-click the tab and
+choose **Reconnect**. Logs, macros, snippets, broadcast and **Move to new
+window** work as in other terminals; a serial tab cannot be split. Nothing
+appears, or only garbled text? See
+[Troubleshooting](troubleshooting.md#serial-consoles).
 
 ## Telnet
 
@@ -36,7 +45,8 @@ The first time you are asked for the password; tick *Save in the system
 keychain* to keep it. Telnet does not report whether a login worked, so the
 password is saved only when the device then shows a command prompt (a line
 ending in `#`, `>`, `$` or `%`) and no failure message. The password still
-crosses the network unencrypted, as when you type it.
+crosses the network unencrypted, as when you type it. Many devices with the
+same login can use one [shared credential](sessions.md#shared-credentials).
 
 ## Network tools
 
@@ -85,6 +95,10 @@ older device or a file manager an FTP server.
   - **HTTP** asks only if you turn on **Require a user name and password**
     (off by default, so devices that cannot sign in can still fetch files);
     clients then sign in with HTTP Basic, e.g. `curl -u user:password …`.
+    Without a login, HTTP answers only when the URL uses the IP address or a
+    local name (`my-pc`, `my-pc.local`), so that web pages cannot reach the
+    share through your browser. For another DNS name, use the IP address or
+    turn on the login.
   - **TFTP** has no user name or password: the protocol does not support
     them. Anyone who can reach the port can read the files, so keep **Allow
     other computers** off unless you need it.
@@ -92,11 +106,13 @@ older device or a file manager an FTP server.
   Leave the password empty for a new random one; a chosen password needs at
   least 6 characters. Each running server shows its user name and password
   (**Copy**), or *none* when no login is asked. Anonymous sign-in is not
-  offered.
+  offered. After five wrong logins in a row HTTP and FTP make that address
+  wait, up to 30 seconds; the right password has to wait too.
 - **Allow uploads:** off by default (read-only). When on, clients can upload
   new files and create folders (TFTP write, HTTP `PUT`, e.g. `curl -T
   backup.cfg http://192.168.1.23:8080/`, FTP `put`); an existing file is
-  never replaced, and nothing is ever deleted or renamed.
+  never replaced, and nothing is ever deleted or renamed. While uploads are
+  on, HTML, SVG and XML files open in a browser sandbox.
 - Each running server lists its addresses (**Copy**) and the recent
   requests: client, file, size and result. **Stop** ends it; servers also
   stop when Termalith quits.

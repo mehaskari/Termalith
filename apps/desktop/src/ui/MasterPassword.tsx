@@ -189,6 +189,8 @@ export function MasterPasswordSettings({
       await refresh();
     } catch (e) {
       setError(message(e));
+      // Setting it can fail half way: show whether it is on now.
+      await refresh();
     } finally {
       setBusy(false);
     }

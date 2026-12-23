@@ -1846,3 +1846,56 @@ async fn shared_credential_supplies_user_and_password() {
         None
     );
 }
+
+/// "Connect as…" with "Save as this session's user name" on a session with
+/// a shared credential: the session logs in on its own from then on.
+#[tokio::test(flavor = "multi_thread")]
+async fn keeping_another_user_leaves_the_shared_credential_alone() {
+    let Some(mut r) = rig() else { return };
+    let rec = key_session(&r);
+    let (cid, cref) = r
+        .connector
+        .sessions
+        .create_credential("lab", "someone-else")
+        .unwrap();
+    let shared = format!("p-{}", std::process::id());
+    r.connector
+        .set_credential_password(&cid, Some(zeroize::Zeroizing::new(shared.clone())))
+        .await
+        .unwrap();
+    let mut input = rec.input.clone();
+    input.credential_id = Some(cid.clone());
+    r.connector.sessions.update(&rec.id, &input).unwrap();
+
+    let c = r.connector.clone();
+    let (id, user) = (rec.id.clone(), r.sshd.user.clone());
+    let connecting = tokio::spawn(async move {
+        c.connect(ConnectRequest::Saved {
+            id,
+            secret: PasswordInput::None,
+            login_as: Some(LoginAs {
+                username: user,
+                remember: true,
+            }),
+        })
+        .await
+    });
+    let prompt = r.prompts.recv().await.unwrap();
+    r.broker
+        .respond(prompt.request_id, HostKeyDecision::AcceptAndSave);
+    let ok = connecting
+        .await
+        .unwrap()
+        .expect("logs in as the typed user");
+    assert_eq!(ok.save_error, None);
+    ok.session.disconnect().await.unwrap();
+
+    let kept = r.connector.sessions.get_for_connect(&rec.id).unwrap();
+    assert_eq!(
+        kept.input.username, r.sshd.user,
+        "the typed name counts now"
+    );
+    assert_eq!(kept.input.credential_id, None);
+    let saved = r.connector.saved_secret(Some(cref)).await;
+    assert_eq!(saved.map(|s| s.to_string()), Some(shared));
+}

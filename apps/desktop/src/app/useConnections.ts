@@ -64,6 +64,14 @@ export function retryReason(e: IpcError, askedBefore: boolean, savedSecret: bool
 
 export type LoginAs = UserNameAnswer;
 
+/**
+ * Whether the backend tries the session's saved password: never for
+ * another user ("Connect as…"), whose password it is not.
+ */
+export function triesSavedSecret(s: Pick<SessionRecord, "hasSavedSecret" | "username">, loginAs?: LoginAs): boolean {
+  return s.hasSavedSecret && (!loginAs || loginAs.username === s.username);
+}
+
 const cancelled = () => ({ code: "cancelled", message: "Connection cancelled" });
 
 /**
@@ -183,10 +191,12 @@ export function useConnections(deps: {
       const s3 = s.protocol === "s3";
       const who = loginAs ? `${loginAs.username}@${s.name}` : s.name;
       const key = addTab(`${who} (files)`, "files", openLocalTerminal);
-      patchTab(key, { sessionId: s.id, noShell: ftp || s3, reconnect: () => openFilesTab(s, loginAs) });
+      // A remembered user name is the session's own from now on.
+      const again = loginAs?.remember ? undefined : loginAs;
+      patchTab(key, { sessionId: s.id, noShell: ftp || s3, reconnect: () => openFilesTab(s, again) });
       withLogin(
         s.name,
-        { canSave, keyAuth: s.auth.kind === "keyFile", savedSecret: s.hasSavedSecret, saved: true },
+        { canSave, keyAuth: s.auth.kind === "keyFile", savedSecret: triesSavedSecret(s, loginAs), saved: true },
         (password, savePassword, legacy, as) =>
           (s3 ? openS3Files : ftp ? openFtpFiles : openSshFiles)({
             sessionId: s.id,
@@ -243,6 +253,7 @@ export function useConnections(deps: {
         canRemember: !s.shared,
         initial: s.username,
         connectAs: true,
+        saved: s.credentialId ? "credential" : s.hasSavedSecret && s.auth.kind === "password" ? "password" : undefined,
       });
       if (!answer) return;
       if (files || s.filesOnly) {
@@ -252,7 +263,7 @@ export function useConnections(deps: {
       connect({ sessionId: s.id }, s.name, {
         canSave,
         keyAuth: s.auth.kind === "keyFile",
-        savedSecret: s.hasSavedSecret && (answer.remember || answer.username === s.username),
+        savedSecret: triesSavedSecret(s, answer),
         startup: s.startupCommand,
         loginAs: answer,
       });

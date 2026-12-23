@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::AppError;
-use crate::sessions::{SessionId, SessionRecord, SessionStore, now};
+use crate::sessions::{AuthMethod, SessionId, SessionRecord, SessionStore, now};
 
 #[cfg_attr(
     feature = "ts",
@@ -171,6 +171,19 @@ impl SessionStore {
         CredentialRef::parse(&s).map_err(|_| AppError::Db("bad credential ref".into()))
     }
 
+    /// The secret-store references of every shared credential.
+    pub(crate) fn shared_credential_refs(&self) -> Result<Vec<CredentialRef>, AppError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT credential_ref FROM credentials")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        // An unreadable reference cannot name a secret.
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .filter_map(|s| CredentialRef::parse(s).ok())
+            .collect())
+    }
+
     /// Records that a password is (or is no longer) saved under `cred`,
     /// if it belongs to a shared credential; other references are ignored.
     pub fn mark_credential_password(
@@ -213,7 +226,8 @@ impl SessionStore {
     }
 
     /// Session `id` as a connection uses it: with a shared credential, its
-    /// user name and secret reference replace the session's own.
+    /// user name and secret reference replace the session's own. A session
+    /// with a key keeps its own secret: that is the key's passphrase.
     pub fn get_for_connect(&self, id: &SessionId) -> Result<SessionRecord, AppError> {
         let mut rec = self.get(id)?;
         if let Some(cid) = rec.input.credential_id.clone() {
@@ -227,11 +241,13 @@ impl SessionStore {
                 .optional()?;
             if let Some((user, cref, has)) = row {
                 rec.input.username = user;
-                rec.credential = Some(
-                    CredentialRef::parse(&cref)
-                        .map_err(|_| AppError::Db("bad credential ref".into()))?,
-                );
-                rec.has_saved_secret = has != 0;
+                if rec.input.auth == AuthMethod::Password {
+                    rec.credential = Some(
+                        CredentialRef::parse(&cref)
+                            .map_err(|_| AppError::Db("bad credential ref".into()))?,
+                    );
+                    rec.has_saved_secret = has != 0;
+                }
             }
         }
         Ok(rec)
@@ -241,7 +257,7 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::{AuthMethod, SessionInput, SessionProtocol};
+    use crate::sessions::{SessionInput, SessionProtocol};
 
     fn input(name: &str) -> SessionInput {
         SessionInput {

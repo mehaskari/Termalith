@@ -27,6 +27,9 @@ tools in one window.
 - **Careful with your keys.** Passwords only in the system keychain
   (optionally sealed with a master password), strict host keys, pinned RDP
   and FTPS certificates, no telemetry.
+- **Made to last.** From 1.0 on, your sessions, settings, session files and
+  command-line switches keep working in every 1.x version:
+  [what stays compatible](https://mehaskari.github.io/Termalith/compatibility/).
 - **Easy to switch to.** Imports MobaXterm `.mxtsessions` exports, PuTTY
   sessions, FileZilla sites and `~/.ssh/config`.
 

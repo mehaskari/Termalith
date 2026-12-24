@@ -193,6 +193,8 @@ export interface MasterStatus {
   protected: boolean;
   /** Saved passwords cannot be read until it is entered. */
   locked: boolean;
+  /** Saved passwords that could not be encrypted with it at the last try. */
+  unsealed: number;
 }
 
 export const masterStatus = () => invoke<MasterStatus>("master_status");

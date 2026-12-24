@@ -7,6 +7,13 @@
   algorithms from a shared file stay off until you allow them, once per file.
   This also applies to files you already use: Termalith asks at the next
   start.
+- **Security: revoked host keys are refused.** A key marked `@revoked` in
+  `~/.ssh/known_hosts` is never accepted, for jump hosts too.
+- **Security: nothing stays unencrypted unnoticed.** If the system keychain
+  refuses to update a password while you set a master password, Termalith
+  shows it and tries again at every unlock.
+- **Security: file servers.** A client that stops reading or answering no
+  longer keeps its place: HTTP ends it after five minutes, TFTP after two.
 - **Fixed: S3 transfers longer than a minute failed.** Large files, and
   uploads on slow lines, were cut off after 60 seconds. Only a silent server
   ends a transfer now, and it is tried again from where it stopped. Uploads

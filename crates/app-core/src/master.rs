@@ -34,10 +34,10 @@ struct StoredKey {
     lanes: u32,
     salt: String,
     sealed: String,
-    /// Every saved secret is known to be sealed. Older versions neither
-    /// write nor keep it, so what they left plain is looked for again.
+    /// Whether every saved secret is known to be sealed. Older versions
+    /// neither write nor keep it.
     #[serde(default)]
-    all_sealed: bool,
+    all_sealed: Option<bool>,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -100,7 +100,7 @@ impl SessionStore {
                     lanes: k.cost.lanes,
                     salt: hex(&k.salt),
                     sealed: hex(&k.sealed),
-                    all_sealed,
+                    all_sealed: Some(all_sealed),
                 })
                 .map_err(|e| AppError::Db(e.to_string()))?;
                 self.conn().execute(
@@ -116,8 +116,8 @@ impl SessionStore {
         Ok(())
     }
 
-    fn all_sealed(&self) -> Result<bool, AppError> {
-        Ok(self.stored_master_key()?.is_some_and(|k| k.all_sealed))
+    fn all_sealed(&self) -> Result<Option<bool>, AppError> {
+        Ok(self.stored_master_key()?.and_then(|k| k.all_sealed))
     }
 
     /// Does nothing without a master password.
@@ -204,15 +204,15 @@ impl MasterPassword {
         self.vault.unlock(key);
         // Protection is on from here even if one secret fails: others may
         // be sealed already, and need the key.
-        self.seal_plain().await
+        self.seal_plain(self.store.credential_refs()?).await
     }
 
-    /// Seals every saved secret that is still plain, and records when none
-    /// is left.
-    async fn seal_plain(&self) -> Result<(), AppError> {
+    /// Seals those of `refs` that are still plain, and records when none is
+    /// left.
+    async fn seal_plain(&self, refs: Vec<CredentialRef>) -> Result<(), AppError> {
         let (store, vault) = (Arc::clone(&self.store), Arc::clone(&self.vault));
         blocking(move || {
-            let missing = vault.seal_plain(&store.credential_refs()?)?;
+            let missing = vault.seal_plain(&refs)?;
             // A secret that should be there may only be out of reach (no
             // credential store this time), so it is looked for again.
             let without = store.credentials_without_password()?;
@@ -227,11 +227,19 @@ impl MasterPassword {
     pub async fn unlock(&self, password: Zeroizing<String>) -> Result<(), AppError> {
         let key = self.open(password).await?;
         self.vault.unlock(key);
-        // What an earlier try or an older version left plain. Not looked for
-        // at every unlock: the OS may ask the user for each secret read. A
-        // failure must not keep the user out; the status counts them.
-        if !self.store.all_sealed().unwrap_or(false) {
-            let _ = self.seal_plain().await;
+        // What is still plain. Not looked for at every unlock: macOS may ask
+        // the user for each secret read. A failure must not keep the user
+        // out; the status counts them.
+        let refs = match self.store.all_sealed() {
+            Ok(Some(true)) => return Ok(()),
+            // Set by an older version: 0.8 left the shared credentials
+            // plain. The rest it sealed, or said at once that it could not;
+            // on macOS that is not worth a question for each password.
+            Ok(None) if cfg!(target_os = "macos") => self.store.shared_credential_refs(),
+            _ => self.store.credential_refs(),
+        };
+        if let Ok(refs) = refs {
+            let _ = self.seal_plain(refs).await;
         }
         Ok(())
     }
@@ -254,7 +262,7 @@ impl MasterPassword {
             Ok((key, wrapped))
         })
         .await?;
-        let all_sealed = self.store.all_sealed()?;
+        let all_sealed = self.store.all_sealed()? == Some(true);
         self.store.set_master_key(Some(&wrapped), all_sealed)?;
         self.vault.unlock(key);
         Ok(())
@@ -577,6 +585,32 @@ mod tests {
         let before = os.reads.load(std::sync::atomic::Ordering::Relaxed);
         m.unlock(pw(&other)).await.unwrap();
         assert_eq!(os.reads.load(std::sync::atomic::Ordering::Relaxed), before);
+        assert_readable(&m, &saved);
+    }
+
+    /// A record of an older version: shared credentials are looked at once;
+    /// on macOS the others are not, each could mean a question.
+    #[tokio::test]
+    async fn the_first_unlock_after_an_update_asks_little() {
+        let (m, os, saved) = every_kind();
+        let master = random_password();
+        m.enable(pw(&master)).await.unwrap();
+        os.items.put(&saved[2].0, saved[2].1.as_bytes()).unwrap();
+        m.store
+            .conn()
+            .execute(
+                "UPDATE settings SET value = json_remove(value, '$.all_sealed') WHERE key = ?1",
+                [MASTER_KEY],
+            )
+            .unwrap();
+        let reads = || os.reads.load(std::sync::atomic::Ordering::Relaxed);
+        for looked_at in [if cfg!(target_os = "macos") { 1 } else { 3 }, 0] {
+            m.lock();
+            let before = reads();
+            m.unlock(pw(&master)).await.unwrap();
+            assert_eq!(reads() - before, looked_at);
+            assert!(os.is_sealed(&saved[2].0));
+        }
         assert_readable(&m, &saved);
     }
 

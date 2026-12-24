@@ -40,7 +40,7 @@ const remoteFiles: Record<string, Array<{ name: string; kind: string; size: numb
 };
 let nextTransfer = 1;
 // `?locked` starts with saved passwords locked (master password "master-pass").
-let mockMaster = new URLSearchParams(location.search).has("locked") ? { protected: true, locked: true } : { protected: false, locked: false };
+let mockMaster = new URLSearchParams(location.search).has("locked") ? { protected: true, locked: true, unsealed: 0 } : { protected: false, locked: false, unsealed: 0 };
 let mockMasterPassword = "master-pass";
 let mockRepaint: ((w: number, h: number) => void) | undefined;
 const mockMacros: { id: string; name: string; steps: { delayMs: number; data: string }[] }[] = [];
@@ -645,15 +645,15 @@ mockIPC(
       case "master_status":
         return mockMaster;
       case "master_enable":
-        mockMaster = { protected: true, locked: false };
+        mockMaster = { protected: true, locked: false, unsealed: 0 };
         mockMasterPassword = a.password as string;
         return null;
       case "master_unlock":
         if (a.password !== mockMasterPassword) throw { code: "wrong_master_password", message: "wrong master password" };
-        mockMaster = { protected: true, locked: false };
+        mockMaster = { protected: true, locked: false, unsealed: 0 };
         return null;
       case "master_lock":
-        if (mockMaster.protected) mockMaster = { protected: true, locked: true };
+        if (mockMaster.protected) mockMaster = { protected: true, locked: true, unsealed: 0 };
         return null;
       case "master_change":
         if (a.old !== mockMasterPassword) throw { code: "wrong_master_password", message: "wrong master password" };
@@ -661,10 +661,10 @@ mockIPC(
         return null;
       case "master_disable":
         if (a.password !== mockMasterPassword) throw { code: "wrong_master_password", message: "wrong master password" };
-        mockMaster = { protected: false, locked: false };
+        mockMaster = { protected: false, locked: false, unsealed: 0 };
         return null;
       case "master_reset":
-        mockMaster = { protected: false, locked: false };
+        mockMaster = { protected: false, locked: false, unsealed: 0 };
         for (const s of sessions.values()) s.hasSavedSecret = false;
         return null;
       case "macros_list":

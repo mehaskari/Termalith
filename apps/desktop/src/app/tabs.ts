@@ -219,9 +219,10 @@ export interface Tab {
 /**
  * The open tabs and which one is shown. `tabsRef` always holds the latest
  * list for callbacks that must not re-subscribe; `nextKey` numbers tabs and
- * split panes.
+ * split panes. `onReplace` hears that a tab gives way to the one numbered
+ * `now` to reconnect, while the old one still exists.
  */
-export function useTabs() {
+export function useTabs(onReplace: (old: Tab, now: number) => void) {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const tabsRef = useRef<Tab[]>([]);
@@ -291,12 +292,13 @@ export function useTabs() {
         closeTab(t.key);
         return;
       }
+      onReplace(t, end - 1);
       setTabs((ts) => replaceTab(ts, t.key, first, end));
       // Written now: the next tab to reconnect may come before a render.
       activeRef.current = frontAfterReconnect(inUse, t.key, end - 1, show);
       setActive(activeRef.current);
     },
-    [closeTab],
+    [closeTab, onReplace],
   );
 
   return { tabs, setTabs, tabsRef, active, setActive, nextKey, addTab, renameTab, patchTab, tabConnected, splitTab, closeSplit, closeTab, reconnectTab };

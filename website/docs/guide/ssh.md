@@ -119,9 +119,8 @@ lost. Reconnecting in 5 s…* with **Cancel**. Turn it off in
 looks connected but hangs, right-click it and choose **Reconnect**.
 
 A reconnected tab opens its side panel (Snippets, Tunnels or Files) and its
-split panes again. The panes get new shells, the Files panel starts in its
-first folder again, and tunnels ended with the old connection: start them
-again in the panel.
+split panes again, and its tunnels start again on the same ports. The panes
+get new shells, and the Files panel starts in its first folder again.
 
 ## Tunnels
 

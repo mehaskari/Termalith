@@ -79,6 +79,7 @@ import { PasswordDialog } from "./ui/PasswordDialog";
 import { SessionDialog } from "./ui/SessionDialog";
 import { SharedSettingsDialog, needsAnswer } from "./ui/SharedSettingsDialog";
 import { TunnelsPanel } from "./ui/TunnelsPanel";
+import { useTunnelsAcrossReconnects } from "./app/tunnels";
 import { FOLDER_REPORT_SETUP } from "./terminal/osc7";
 import { MacroRecorder } from "./terminal/macro";
 import { MacroSaveDialog } from "./ui/MacroSaveDialog";
@@ -158,8 +159,10 @@ export function App() {
   const canSave = (info?.secretsAvailable ?? false) && (!info?.portable || masterProtected);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [recent, setRecent] = useState<string[]>(() => readRecent());
+  const [notice, setNotice] = useState<string | null>(null);
+  const tunnels = useTunnelsAcrossReconnects(setNotice);
   const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, tabConnected, splitTab, closeSplit, closeTab, reconnectTab } =
-    useTabs();
+    useTabs(tunnels.keep);
   const [sessionDialog, setSessionDialog] = useState<SessionDialogState | null>(null);
   const { passwordRequest, askPassword, answerPassword } = usePasswordPrompts();
   const { legacyRequest, askLegacy, answerLegacy } = useLegacyPrompts();
@@ -241,7 +244,6 @@ export function App() {
     }
   };
   const [renaming, setRenaming] = useState<number | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   /** macOS blocked a local connection; shown once until dismissed. */
   const [localNetworkHelp, setLocalNetworkHelp] = useState(false);
   const localNetworkDismissed = useRef(false);
@@ -1068,6 +1070,7 @@ export function App() {
                       active={t.key === active}
                       onReady={(id) => {
                         tabConnected(t.key, id);
+                        void tunnels.restore(t.key, id);
                         if (t.startup) void writeTerminal(id, `${t.startup}\r`).catch(() => {});
                         if (settings.logSessions)
                           startLog(id, t.title).then(

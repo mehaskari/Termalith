@@ -44,8 +44,8 @@
   state and saved password, and Settings says what is wrong.
 - **Improved:** the window no longer freezes while Termalith looks for serial
   ports and remote desktop clients.
-- **Improved:** a reconnected tab keeps its name and opens its side panel and
-  split panes again.
+- **Improved:** a reconnected tab keeps its name, starts its tunnels again on
+  the same ports and opens its side panel and split panes again.
 - **Improved:** after importing `~/.ssh/config`, Termalith lists the settings
   it did not take over.
 - **Fixed:** the server monitor keeps going after a slow answer, the mouse

@@ -1452,6 +1452,52 @@ async fn agent_session_without_an_agent_explains_why() {
     }
 }
 
+/// A revoked key is refused without a question: directly, as a jump host,
+/// and after the recorded key was removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_host_key_is_refused_everywhere() {
+    let Some(mut r) = rig() else { return };
+    let bastion = key_session(&r);
+    let mut behind = bastion.input.clone();
+    behind.name = "behind bastion".into();
+    behind.host = "localhost".into();
+    behind.jump_via = Some(bastion.id.clone());
+    let behind = r.connector.sessions.create(&behind).unwrap();
+    std::fs::write(
+        r.known_hosts.path(),
+        format!(
+            "@revoked [127.0.0.1]:{} {}",
+            r.sshd.port,
+            r.sshd.host_pub.trim()
+        ),
+    )
+    .unwrap();
+    let key = protocol_ssh::PublicKey::from_openssh(r.sshd.host_pub.trim()).unwrap();
+    r.known_hosts.add("127.0.0.1", r.sshd.port, &key).unwrap();
+    for id in [&bastion.id, &behind.id, &bastion.id] {
+        let refused = r
+            .connector
+            .connect(ConnectRequest::Saved {
+                id: id.clone(),
+                secret: PasswordInput::None,
+                login_as: None,
+            })
+            .await;
+        assert!(
+            matches!(
+                refused,
+                Err(AppError::Ssh(protocol_ssh::SshError::HostKeyRevoked { .. }))
+            ),
+            "got {:?}",
+            refused.err()
+        );
+        r.connector
+            .forget_host_key("127.0.0.1", r.sshd.port)
+            .unwrap();
+    }
+    assert!(r.prompts.try_recv().is_err(), "nobody was asked");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn saved_session_behind_a_jump_host() {
     let Some(mut r) = rig() else { return };

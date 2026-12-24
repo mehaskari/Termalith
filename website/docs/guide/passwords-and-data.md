@@ -43,6 +43,11 @@ covers sessions, shared credentials and the proxy.
   question (**Not now**) and servers ask for their passwords as if none were
   saved.
 - **Lock now** forgets the key until you unlock again.
+- If the system keychain refuses to update a saved password while you set the
+  master password, Termalith says so. That password stays usable but is not
+  encrypted yet; Termalith tries again each time you unlock. The
+  [diagnostic report](troubleshooting.md#diagnostic-report) says how many
+  are left.
 - A forgotten master password cannot be recovered. **Forgot the master
   password?** deletes the saved passwords so you can start over; your
   sessions and shared credentials are kept, without passwords.

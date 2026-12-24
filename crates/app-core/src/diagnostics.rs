@@ -65,6 +65,12 @@ pub fn diagnostics_report(d: &DiagnosticsInput<'_>) -> String {
             (true, false) => "on, unlocked",
         }
     ));
+    if d.master.unsealed > 0 {
+        line(format!(
+            "Saved passwords not encrypted with it: {}",
+            d.master.unsealed
+        ));
+    }
     line(format!(
         "SSH agent: {}",
         if d.agent_available {
@@ -558,6 +564,7 @@ mod tests {
             master: MasterStatus {
                 protected: true,
                 locked: false,
+                unsealed: 2,
             },
             settings: &settings,
             sessions: &sessions,
@@ -567,6 +574,7 @@ mod tests {
         });
         assert!(r.contains("Version: 0.6.1"));
         assert!(r.contains("Master password: on, unlocked"));
+        assert!(r.contains("Saved passwords not encrypted with it: 2"));
         assert!(r.contains("Sessions: 2 (ssh 1, telnet 1)"), "{r}");
         assert!(r.contains("saved password 2"));
         assert!(r.contains("panic at connect"));

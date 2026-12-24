@@ -195,9 +195,13 @@ pub struct UnixToolsInfo {
 }
 
 #[tauri::command]
-pub fn unix_tools_status(app: tauri::AppHandle) -> Option<UnixToolsInfo> {
+pub async fn unix_tools_status(app: tauri::AppHandle) -> Result<Option<UnixToolsInfo>, IpcError> {
+    off_main_thread(move || Ok(find_unix_tools(&app))).await
+}
+
+fn find_unix_tools(app: &tauri::AppHandle) -> Option<UnixToolsInfo> {
     use terminal_pty::unix_tools::{UnixTools, UnixToolsKind, choose, find_installed};
-    let paths = built_in_paths(&app);
+    let paths = built_in_paths(app);
     // Reported without preparing the built-in copy (that happens when a
     // terminal opens).
     let built_in = || {
@@ -415,12 +419,13 @@ pub async fn telnet_open(
 /// Starts saving terminal `id`'s output to a new plain-text file in the
 /// logs folder (chosen by the backend). `label` only names the file.
 #[tauri::command]
-pub fn terminal_log_start(
+pub async fn terminal_log_start(
     state: State<'_, AppState>,
     id: u64,
     label: String,
 ) -> Result<LogInfo, IpcError> {
-    Ok(state.logs.start(id, &label)?)
+    let logs = Arc::clone(&state.logs);
+    off_main_thread(move || Ok(logs.start(id, &label)?)).await
 }
 
 /// Saves a snapshot of a terminal's visible text and scrollback (sent by
@@ -441,9 +446,14 @@ pub async fn terminal_save_output(
     .await
 }
 
+/// Waits for the log's writer when it is behind (a slow disk).
 #[tauri::command]
-pub fn terminal_log_stop(state: State<'_, AppState>, id: u64) -> Result<Option<LogInfo>, IpcError> {
-    Ok(state.logs.stop(id)?)
+pub async fn terminal_log_stop(
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<Option<LogInfo>, IpcError> {
+    let logs = Arc::clone(&state.logs);
+    off_main_thread(move || Ok(logs.stop(id)?)).await
 }
 
 #[tauri::command]
@@ -477,8 +487,9 @@ pub fn tunnel_stop(state: State<'_, AppState>, id: u64) -> bool {
 }
 
 #[tauri::command]
-pub fn serial_ports() -> Result<Vec<serial_console::PortInfo>, IpcError> {
-    serial_console::list_ports().map_err(|e| app_core::AppError::from(e).into())
+pub async fn serial_ports() -> Result<Vec<serial_console::PortInfo>, IpcError> {
+    off_main_thread(|| serial_console::list_ports().map_err(|e| app_core::AppError::from(e).into()))
+        .await
 }
 
 #[tauri::command]

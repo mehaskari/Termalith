@@ -160,8 +160,14 @@ export interface ImportCandidate {
 }
 
 export const sshConfigPreview = () => invoke<ImportCandidate[]>("ssh_config_preview");
-export const sshConfigImport = (aliases: string[]) =>
-  invoke<{ created: string[]; skipped: string[]; unresolvedJumps: string[] }>("ssh_config_import", { aliases });
+export interface SshConfigReport {
+  created: string[];
+  skipped: string[];
+  unresolvedJumps: string[];
+  /** Entries left out, with the reason. */
+  notImported: string[];
+}
+export const sshConfigImport = (aliases: string[]) => invoke<SshConfigReport>("ssh_config_import", { aliases });
 
 export const appInfo = () => invoke<AppInfo>("app_info");
 
@@ -187,6 +193,8 @@ export interface MasterStatus {
   protected: boolean;
   /** Saved passwords cannot be read until it is entered. */
   locked: boolean;
+  /** Saved passwords that could not be encrypted with it at the last try. */
+  unsealed: number;
 }
 
 export const masterStatus = () => invoke<MasterStatus>("master_status");
@@ -431,11 +439,17 @@ export interface SharedSource {
   syncedAt: number | null;
   lastError: string | null;
   sessions: number;
+  /** The user's answer about `sensitive`; null: not asked yet. */
+  allowed: boolean | null;
+  /** How many sessions in the file use settings that need the user's yes. */
+  sensitive: { commands: number; agent: number; x11: number; legacy: number };
 }
 export const listSharedSources = () => invoke<SharedSource[]>("shared_sources_list");
 export const addSharedUrl = (label: string, url: string) => invoke<string>("shared_source_add_url", { label, url });
 /** Opens the system file dialog; null when cancelled. */
 export const addSharedFile = (label: string) => invoke<string | null>("shared_source_add_file", { label });
+/** "Yes" takes effect with the next syncShared, "no" at once. */
+export const allowSharedSource = (id: string, allow: boolean) => invoke<void>("shared_source_allow", { id, allow });
 export const removeSharedSource = (id: string) => invoke<void>("shared_source_remove", { id });
 export const syncShared = () =>
   invoke<Array<{ label: string; sessions: number | null; error: string | null }>>("shared_sync");

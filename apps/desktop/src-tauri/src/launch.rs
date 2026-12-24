@@ -119,6 +119,12 @@ mod tests {
     fn ignores_unknown_and_incomplete_switches() {
         assert!(parse(args(&["-psn_0_12345", "--unknown", "x", "--session"])).is_empty());
         assert_eq!(parse(args(&["--local"])), vec![LaunchRequest::Local]);
+        assert_eq!(
+            parse(args(&["-s", "web-01"])),
+            vec![LaunchRequest::Session {
+                name: "web-01".into()
+            }]
+        );
         assert!(parse(args(&["plain-word"])).is_empty());
         let long = format!("ssh://{}", "a".repeat(600));
         assert!(parse(args(&[long.as_str()])).is_empty());

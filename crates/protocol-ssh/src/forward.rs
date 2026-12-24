@@ -68,13 +68,27 @@ impl Drop for ForwardHandle {
     }
 }
 
+/// Listens on `bind`. A forward that has just been stopped lets go of its
+/// port a moment later, so a port in use is tried again for a short time.
+async fn listen(bind: SocketAddr) -> std::io::Result<TcpListener> {
+    for _ in 0..10 {
+        match TcpListener::bind(bind).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+            done => return done,
+        }
+    }
+    TcpListener::bind(bind).await
+}
+
 /// Binds `bind` and starts forwarding. Port 0 picks a free port.
 pub async fn start_forward(
     session: Arc<SshSession>,
     bind: SocketAddr,
     kind: ForwardKind,
 ) -> Result<ForwardHandle, SshError> {
-    let listener = TcpListener::bind(bind).await?;
+    let listener = listen(bind).await?;
     let local_addr = listener.local_addr()?;
     let cancel = CancellationToken::new();
     let stats = Arc::new(ForwardStats::default());

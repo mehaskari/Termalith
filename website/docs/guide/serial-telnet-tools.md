@@ -117,8 +117,12 @@ older device or a file manager an FTP server.
 - Each running server lists its addresses (**Copy**) and the recent
   requests: client, file, size and result. **Stop** ends it; servers also
   stop when Termalith quits.
-- TFTP supports the block size, transfer size and timeout options; HTTP
-  supports directory listings and byte ranges, FTP resumed downloads
-  (`REST`). All three are unencrypted (FTP sends its password in plain
-  text): share only what may be seen on the network, and only for
+- An HTTP download may be as slow as it likes, but one that takes no data at
+  all for five minutes (paused, or the device is gone) is ended; start or
+  resume it again.
+- TFTP supports the block size, transfer size and timeout (up to 20 seconds)
+  options; a device that stops answering is given up after two minutes at
+  most. HTTP supports directory listings and byte ranges, FTP resumed
+  downloads (`REST`). All three are unencrypted (FTP sends its password in
+  plain text): share only what may be seen on the network, and only for
   as long as needed.

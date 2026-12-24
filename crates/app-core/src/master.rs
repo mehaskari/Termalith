@@ -22,6 +22,9 @@ pub struct MasterStatus {
     pub protected: bool,
     /// Saved secrets cannot be read until it is entered.
     pub locked: bool,
+    /// Saved secrets that could not be encrypted with it at the last try
+    /// and are still stored without.
+    pub unsealed: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -31,6 +34,10 @@ struct StoredKey {
     lanes: u32,
     salt: String,
     sealed: String,
+    /// Whether every saved secret is known to be sealed. Older versions
+    /// neither write nor keep it.
+    #[serde(default)]
+    all_sealed: Option<bool>,
 }
 
 fn hex(b: &[u8]) -> String {
@@ -49,7 +56,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 
 impl SessionStore {
-    pub fn master_key(&self) -> Result<Option<WrappedKey>, AppError> {
+    fn stored_master_key(&self) -> Result<Option<StoredKey>, AppError> {
         let raw: Option<String> = self
             .conn()
             .query_row(
@@ -58,9 +65,17 @@ impl SessionStore {
                 |r| r.get(0),
             )
             .optional()?;
-        let Some(raw) = raw else { return Ok(None) };
-        let k: StoredKey = serde_json::from_str(&raw)
-            .map_err(|_| AppError::Db("the master password record is unreadable".into()))?;
+        raw.map(|raw| {
+            serde_json::from_str(&raw)
+                .map_err(|_| AppError::Db("the master password record is unreadable".into()))
+        })
+        .transpose()
+    }
+
+    pub fn master_key(&self) -> Result<Option<WrappedKey>, AppError> {
+        let Some(k) = self.stored_master_key()? else {
+            return Ok(None);
+        };
         let salt = unhex(&k.salt)
             .and_then(|s| s.try_into().ok())
             .ok_or_else(|| AppError::Db("the master password record is unreadable".into()))?;
@@ -76,7 +91,7 @@ impl SessionStore {
         }))
     }
 
-    fn set_master_key(&self, key: Option<&WrappedKey>) -> Result<(), AppError> {
+    fn set_master_key(&self, key: Option<&WrappedKey>, all_sealed: bool) -> Result<(), AppError> {
         match key {
             Some(k) => {
                 let json = serde_json::to_string(&StoredKey {
@@ -85,6 +100,7 @@ impl SessionStore {
                     lanes: k.cost.lanes,
                     salt: hex(&k.salt),
                     sealed: hex(&k.sealed),
+                    all_sealed: Some(all_sealed),
                 })
                 .map_err(|e| AppError::Db(e.to_string()))?;
                 self.conn().execute(
@@ -97,6 +113,19 @@ impl SessionStore {
                 .conn()
                 .execute("DELETE FROM settings WHERE key = ?1", [MASTER_KEY])?,
         };
+        Ok(())
+    }
+
+    fn all_sealed(&self) -> Result<Option<bool>, AppError> {
+        Ok(self.stored_master_key()?.and_then(|k| k.all_sealed))
+    }
+
+    /// Does nothing without a master password.
+    fn set_all_sealed(&self, sealed: bool) -> Result<(), AppError> {
+        self.conn().execute(
+            "UPDATE settings SET value = json_set(value, '$.all_sealed', json(?2)) WHERE key = ?1",
+            params![MASTER_KEY, if sealed { "true" } else { "false" }],
+        )?;
         Ok(())
     }
 
@@ -146,6 +175,7 @@ impl MasterPassword {
         MasterStatus {
             protected: self.vault.is_protected(),
             locked: self.vault.is_locked(),
+            unsealed: self.vault.unsealed(),
         }
     }
 
@@ -170,22 +200,48 @@ impl MasterPassword {
         let (key, wrapped) = blocking(move || Ok(DataKey::create(&password, cost)?)).await?;
         // The wrapped key first: a secret sealed with a key that was not
         // saved would be lost.
-        let refs = self.store.credential_refs()?;
-        self.store.set_master_key(Some(&wrapped))?;
-        let vault = Arc::clone(&self.vault);
-        blocking(move || Ok(vault.protect(key, &refs)?)).await
+        self.store.set_master_key(Some(&wrapped), false)?;
+        self.vault.unlock(key);
+        // Protection is on from here even if one secret fails: others may
+        // be sealed already, and need the key.
+        self.seal_plain(self.store.credential_refs()?, true).await
+    }
+
+    /// Seals those of `refs` that are still plain. When they are `all` there
+    /// are, records that none is left.
+    async fn seal_plain(&self, refs: Vec<CredentialRef>, all: bool) -> Result<(), AppError> {
+        let (store, vault) = (Arc::clone(&self.store), Arc::clone(&self.vault));
+        blocking(move || {
+            let missing = vault.seal_plain(&refs)?;
+            // A secret that should be there may only be out of reach (no
+            // credential store this time), so it is looked for again.
+            let without = store.credentials_without_password()?;
+            if all && missing.iter().all(|r| without.contains(r)) {
+                store.set_all_sealed(true)?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub async fn unlock(&self, password: Zeroizing<String>) -> Result<(), AppError> {
         let key = self.open(password).await?;
         self.vault.unlock(key);
-        // Termalith 0.8 left the passwords of shared credentials unsealed
-        // when a master password was set; seal what is still plain. A
-        // failure here must not keep the user out.
-        let refs = self.store.shared_credential_refs()?;
-        if !refs.is_empty() {
-            let vault = Arc::clone(&self.vault);
-            let _ = blocking(move || Ok(vault.seal_plain(&refs)?)).await;
+        // What is still plain. Not looked for at every unlock: macOS may ask
+        // the user for each secret read. A failure must not keep the user
+        // out; the status counts them.
+        let sealed = self.store.all_sealed();
+        let all = !(cfg!(target_os = "macos") && matches!(sealed, Ok(None)));
+        let refs = match sealed {
+            Ok(Some(true)) => return Ok(()),
+            // Set by an older version: 0.8 left the shared credentials
+            // plain. The rest it sealed, or said at once that it could not;
+            // on macOS that is not worth a question for each password.
+            Ok(None) if !all => self.store.shared_credential_refs(),
+            _ => self.store.credential_refs(),
+        };
+        if let Ok(refs) = refs {
+            let _ = self.seal_plain(refs, all).await;
         }
         Ok(())
     }
@@ -208,7 +264,8 @@ impl MasterPassword {
             Ok((key, wrapped))
         })
         .await?;
-        self.store.set_master_key(Some(&wrapped))?;
+        let all_sealed = self.store.all_sealed()? == Some(true);
+        self.store.set_master_key(Some(&wrapped), all_sealed)?;
         self.vault.unlock(key);
         Ok(())
     }
@@ -217,8 +274,10 @@ impl MasterPassword {
     pub async fn disable(&self, password: Zeroizing<String>) -> Result<(), AppError> {
         let key = self.open(password).await?;
         self.vault.unlock(key);
+        // If it fails half way, the next unlock seals again what is plain.
+        self.store.set_all_sealed(false)?;
         self.vault.unprotect(&self.store.credential_refs()?)?;
-        self.store.set_master_key(None)
+        self.store.set_master_key(None, false)
     }
 
     /// For a forgotten master password: deletes every saved secret (they
@@ -239,7 +298,7 @@ impl MasterPassword {
             self.vault.delete(&r)?;
             self.store.set_proxy_credential(None)?;
         }
-        self.store.set_master_key(None)?;
+        self.store.set_master_key(None, false)?;
         self.vault.reset();
         Ok(())
     }
@@ -299,7 +358,8 @@ mod tests {
             m.status(),
             MasterStatus {
                 protected: true,
-                locked: true
+                locked: true,
+                unsealed: 0
             }
         );
         assert!(m.vault.get(&cred).is_err());
@@ -378,6 +438,14 @@ mod tests {
         let secret = random_password();
         let r = shared(&m, "left plain", secret.as_bytes());
         os.put(&r, secret.as_bytes()).unwrap();
+        // Its record does not say whether everything is sealed.
+        m.store
+            .conn()
+            .execute(
+                "UPDATE settings SET value = json_remove(value, '$.all_sealed') WHERE key = ?1",
+                [MASTER_KEY],
+            )
+            .unwrap();
         m.lock();
         m.unlock(pw(&master)).await.unwrap();
         assert!(credential_store::is_sealed(&os.get(&r).unwrap().unwrap()));
@@ -385,6 +453,210 @@ mod tests {
             m.vault.get(&r).unwrap().unwrap().as_slice(),
             secret.as_bytes()
         );
+    }
+
+    /// An OS store that refuses to write the entries in `refuse`, and counts
+    /// what is read.
+    #[derive(Default)]
+    struct Flaky {
+        items: MemorySecretStore,
+        refuse: std::sync::Mutex<Vec<CredentialRef>>,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Flaky {
+        fn refuse(&self, refs: &[&CredentialRef]) {
+            *self.refuse.lock().unwrap() = refs.iter().map(|r| (*r).clone()).collect();
+        }
+        fn is_sealed(&self, r: &CredentialRef) -> bool {
+            credential_store::is_sealed(&self.items.get(r).unwrap().unwrap())
+        }
+    }
+
+    impl SecretStore for Flaky {
+        fn put(
+            &self,
+            r: &CredentialRef,
+            secret: &[u8],
+        ) -> Result<(), credential_store::SecretError> {
+            if self.refuse.lock().unwrap().contains(r) {
+                return Err(credential_store::SecretError::Platform("refused".into()));
+            }
+            self.items.put(r, secret)
+        }
+        fn get(
+            &self,
+            r: &CredentialRef,
+        ) -> Result<Option<Zeroizing<Vec<u8>>>, credential_store::SecretError> {
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.items.get(r)
+        }
+        fn delete(&self, r: &CredentialRef) -> Result<(), credential_store::SecretError> {
+            self.items.delete(r)
+        }
+    }
+
+    /// One secret of every kind (a session's, the proxy's, a shared
+    /// credential's), saved without a master password.
+    fn every_kind() -> (MasterPassword, Arc<Flaky>, Vec<(CredentialRef, String)>) {
+        let store = Arc::new(SessionStore::open_in_memory().unwrap());
+        let os = Arc::new(Flaky::default());
+        let m = MasterPassword {
+            vault: Arc::new(VaultStore::new(os.clone(), false)),
+            store,
+            cost: FAST,
+        };
+        let secrets: Vec<String> = (0..3).map(|_| random_password()).collect();
+        let input: crate::SessionInput = serde_json::from_value(serde_json::json!({
+            "name": "router", "host": "192.0.2.1", "port": 22, "username": "admin",
+            "auth": { "kind": "password" }, "folder": null,
+        }))
+        .unwrap();
+        let session = m.store.create(&input).unwrap();
+        let of_session = CredentialRef::generate().unwrap();
+        m.store
+            .set_credential(&session.id, Some(&of_session))
+            .unwrap();
+        let of_proxy = CredentialRef::generate().unwrap();
+        m.store.set_proxy_credential(Some(&of_proxy)).unwrap();
+        let of_shared = shared(&m, "netops", secrets[2].as_bytes());
+        m.vault.put(&of_session, secrets[0].as_bytes()).unwrap();
+        m.vault.put(&of_proxy, secrets[1].as_bytes()).unwrap();
+        let refs = [of_session, of_proxy, of_shared];
+        (m, os, refs.into_iter().zip(secrets).collect())
+    }
+
+    fn assert_readable(m: &MasterPassword, saved: &[(CredentialRef, String)]) {
+        for (r, secret) in saved {
+            assert_eq!(
+                m.vault.get(r).unwrap().unwrap().as_slice(),
+                secret.as_bytes()
+            );
+        }
+    }
+
+    /// Whatever kind of secret fails, it stays usable, is reported, and is
+    /// sealed at a later unlock.
+    #[tokio::test]
+    async fn sealing_that_failed_is_tried_again_at_the_next_unlock() {
+        for failing in 0..3 {
+            let (m, os, saved) = every_kind();
+            let master = random_password();
+            let (bad, _) = &saved[failing];
+            os.refuse(&[bad]);
+            assert!(m.enable(pw(&master)).await.is_err(), "reported");
+            assert_eq!(m.status().unsealed, 1);
+            for (r, _) in &saved {
+                assert_eq!(os.is_sealed(r), r != bad);
+            }
+            assert_readable(&m, &saved);
+
+            // Still failing: unlocking works all the same.
+            m.lock();
+            m.unlock(pw(&master)).await.unwrap();
+            assert_eq!(
+                m.status(),
+                MasterStatus {
+                    protected: true,
+                    locked: false,
+                    unsealed: 1
+                }
+            );
+            assert_readable(&m, &saved);
+
+            os.refuse(&[]);
+            m.lock();
+            m.unlock(pw(&master)).await.unwrap();
+            assert_eq!(m.status().unsealed, 0);
+            assert!(saved.iter().all(|(r, _)| os.is_sealed(r)));
+            assert_readable(&m, &saved);
+        }
+    }
+
+    /// Reading a secret may make the OS ask the user.
+    #[tokio::test]
+    async fn unlocking_reads_no_secrets_once_all_are_sealed() {
+        let (m, os, saved) = every_kind();
+        // One without a password does not count as missing.
+        m.store.create_credential("empty", "netops").unwrap();
+        let (master, other) = (random_password(), random_password());
+        m.enable(pw(&master)).await.unwrap();
+        m.change(pw(&master), pw(&other)).await.unwrap();
+        m.lock();
+        let before = os.reads.load(std::sync::atomic::Ordering::Relaxed);
+        m.unlock(pw(&other)).await.unwrap();
+        assert_eq!(os.reads.load(std::sync::atomic::Ordering::Relaxed), before);
+        assert_readable(&m, &saved);
+    }
+
+    /// A record of an older version. On macOS only the shared credentials
+    /// are looked at, as each of the others could mean a question; so it is
+    /// not taken for "all sealed".
+    #[tokio::test]
+    async fn the_first_unlock_after_an_update_asks_little() {
+        let (m, os, saved) = every_kind();
+        let master = random_password();
+        m.enable(pw(&master)).await.unwrap();
+        os.items.put(&saved[2].0, saved[2].1.as_bytes()).unwrap();
+        m.store
+            .conn()
+            .execute(
+                "UPDATE settings SET value = json_remove(value, '$.all_sealed') WHERE key = ?1",
+                [MASTER_KEY],
+            )
+            .unwrap();
+        let reads = || os.reads.load(std::sync::atomic::Ordering::Relaxed);
+        let mac = cfg!(target_os = "macos");
+        for looked_at in if mac { [1, 1] } else { [3, 0] } {
+            m.lock();
+            let before = reads();
+            m.unlock(pw(&master)).await.unwrap();
+            assert_eq!(reads() - before, looked_at);
+            assert!(os.is_sealed(&saved[2].0));
+            assert_eq!(m.store.all_sealed().unwrap(), (!mac).then_some(true));
+        }
+        assert_readable(&m, &saved);
+    }
+
+    /// Without its credential store Termalith runs on an empty one: that
+    /// says nothing about the secrets in the real one.
+    #[tokio::test]
+    async fn secrets_that_are_out_of_reach_are_not_taken_for_sealed() {
+        let (m, os, saved) = every_kind();
+        let master = random_password();
+        os.refuse(&[&saved[0].0]);
+        assert!(m.enable(pw(&master)).await.is_err());
+        os.refuse(&[]);
+        let start = |os: Arc<dyn SecretStore>| MasterPassword {
+            store: Arc::clone(&m.store),
+            vault: Arc::new(VaultStore::new(os, true)),
+            cost: FAST,
+        };
+        let without = start(Arc::new(MemorySecretStore::default()));
+        without.unlock(pw(&master)).await.unwrap();
+        assert!(!os.is_sealed(&saved[0].0));
+        start(os.clone()).unlock(pw(&master)).await.unwrap();
+        assert!(os.is_sealed(&saved[0].0));
+    }
+
+    /// Turning it off that fails half way leaves it on, with some secrets
+    /// plain already.
+    #[tokio::test]
+    async fn turning_it_off_half_way_is_repaired_at_the_next_unlock() {
+        let (m, os, saved) = every_kind();
+        let master = random_password();
+        m.enable(pw(&master)).await.unwrap();
+        os.refuse(&[&saved[1].0]);
+        assert!(m.disable(pw(&master)).await.is_err());
+        assert!(m.status().protected);
+        assert!(saved.iter().any(|(r, _)| !os.is_sealed(r)));
+        assert_readable(&m, &saved);
+        os.refuse(&[]);
+        m.lock();
+        m.unlock(pw(&master)).await.unwrap();
+        assert!(saved.iter().all(|(r, _)| os.is_sealed(r)));
+        assert_readable(&m, &saved);
     }
 
     #[tokio::test]

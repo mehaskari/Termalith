@@ -183,11 +183,19 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
   shared credential cannot be set on them.
 - Termalith reads the file again at every start (and on **Refresh now**).
   Changed sessions are updated, removed ones disappear; a file that cannot
-  be read keeps the last list and Settings shows why.
+  be read keeps the last list and Settings shows why. A single session that
+  cannot be used stays as it was, and Settings names it, as it does a name
+  used twice (only the first counts) and a jump host missing from the file.
 - Export files never contain passwords. A password you save for a shared
   session stays on your computer and is kept when the file is read again. If
   the file changes the session's address, port, protocol, kind of login or
   jump host, Termalith asks for the password again. Favorites are always kept.
+- Some settings in such a file give the server, or whoever can change the
+  file, more than a login: a command after login, SSH agent forwarding, X11
+  forwarding and old SSH algorithms. They stay off until you choose **Allow**.
+  Termalith asks once per file, at the next start; the answer also covers
+  later changes to the file. **Allow** and **Turn off** are also in
+  **Settings → Shared sessions**. The sessions work either way.
 - Only `https://` addresses are accepted, so the list cannot be changed on
   the way; up to 10 files or addresses. **Remove** drops the source, its
   sessions and their saved passwords.
@@ -199,7 +207,8 @@ computer open **Settings → Shared sessions**, type a folder name (e.g.
 - **Import ~/.ssh/config…** reads your OpenSSH configuration and lets you
   choose hosts. Imported: `HostName`, `User`, `Port`, `IdentityFile`,
   single-hop `ProxyJump`, `ForwardAgent yes` and `ForwardX11 yes`. Anything
-  else is listed per host and not imported.
+  else is listed per host and not imported; after the import the list
+  *Not imported or worth a look* shows it again for the hosts you chose.
 - **Import sessions (JSON, MobaXterm, PuTTY, FileZilla)…** accepts a
   Termalith export, the contents of a MobaXterm `.mxtsessions` file (in
   MobaXterm: right-click *User sessions* and export all sessions to a file),

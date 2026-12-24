@@ -804,6 +804,76 @@ async fn dropped_folder_uploads_with_its_subfolders() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_download_tried_again_replaces_no_other_file() {
+    use app_core::{Download, TransferEvent, Transfers};
+    let Some(r) = rig() else { return };
+    let session = trusted_connection(&r).await;
+    let (sink, _c) = collector();
+    let id = r
+        .hub
+        .open_ssh(session, TerminalSize::new(80, 24).unwrap(), sink)
+        .await
+        .unwrap();
+    let size = 48 * 1024 * 1024usize;
+    for (dir, byte) in [("a", 1u8), ("b", 2)] {
+        std::fs::create_dir_all(r.sshd.path(dir)).unwrap();
+        std::fs::write(r.sshd.path(dir).join("app.log"), vec![byte; size]).unwrap();
+    }
+    let sftp = r.hub.sftp(id).await.unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let transfers = Arc::new(Transfers::default());
+    let (from_a, from_b) = (r.sshd.remote("a"), r.sshd.remote("b"));
+    let request = |remote_dir| Download {
+        remote_dir,
+        name: "app.log",
+        size: Some(size as u64),
+        dest_dir: dest.path().to_path_buf(),
+        connection: "c",
+    };
+
+    // The first download is cancelled on its way…
+    let (sink, mut rx) = event_sink();
+    let first = transfers
+        .start_download(sftp.clone(), request(&from_a), sink)
+        .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            TransferEvent::Progress { .. } => {
+                transfers.cancel(first);
+            }
+            TransferEvent::Queued => {}
+            TransferEvent::Cancelled => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    while transfers.active_count() > 0 {
+        tokio::task::yield_now().await;
+    }
+    // …another file takes its name, and then it is tried again.
+    let (sink, mut rx) = event_sink();
+    transfers
+        .start_download(sftp.clone(), request(&from_b), sink)
+        .unwrap();
+    assert!(matches!(
+        wait_event(&mut rx).await,
+        TransferEvent::Done { .. }
+    ));
+    let (sink, mut rx) = event_sink();
+    transfers.retry(first, sink).unwrap();
+    assert!(matches!(
+        wait_event(&mut rx).await,
+        TransferEvent::Done { .. }
+    ));
+    let first_byte = |name: &str| std::fs::read(dest.path().join(name)).unwrap()[0];
+    assert_eq!(first_byte("app.log"), 2);
+    assert_eq!(first_byte("app (1).log"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn paused_download_continues_where_it_stopped() {
     use app_core::{Download, TransferEvent, Transfers};
     let Some(r) = rig() else { return };
@@ -1382,6 +1452,52 @@ async fn agent_session_without_an_agent_explains_why() {
     }
 }
 
+/// A revoked key is refused without a question: directly, as a jump host,
+/// and after the recorded key was removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_host_key_is_refused_everywhere() {
+    let Some(mut r) = rig() else { return };
+    let bastion = key_session(&r);
+    let mut behind = bastion.input.clone();
+    behind.name = "behind bastion".into();
+    behind.host = "localhost".into();
+    behind.jump_via = Some(bastion.id.clone());
+    let behind = r.connector.sessions.create(&behind).unwrap();
+    std::fs::write(
+        r.known_hosts.path(),
+        format!(
+            "@revoked [127.0.0.1]:{} {}",
+            r.sshd.port,
+            r.sshd.host_pub.trim()
+        ),
+    )
+    .unwrap();
+    let key = protocol_ssh::PublicKey::from_openssh(r.sshd.host_pub.trim()).unwrap();
+    r.known_hosts.add("127.0.0.1", r.sshd.port, &key).unwrap();
+    for id in [&bastion.id, &behind.id, &bastion.id] {
+        let refused = r
+            .connector
+            .connect(ConnectRequest::Saved {
+                id: id.clone(),
+                secret: PasswordInput::None,
+                login_as: None,
+            })
+            .await;
+        assert!(
+            matches!(
+                refused,
+                Err(AppError::Ssh(protocol_ssh::SshError::HostKeyRevoked { .. }))
+            ),
+            "got {:?}",
+            refused.err()
+        );
+        r.connector
+            .forget_host_key("127.0.0.1", r.sshd.port)
+            .unwrap();
+    }
+    assert!(r.prompts.try_recv().is_err(), "nobody was asked");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn saved_session_behind_a_jump_host() {
     let Some(mut r) = rig() else { return };
@@ -1546,6 +1662,56 @@ async fn split_panes_share_one_connection() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(r.hub.is_empty());
+}
+
+/// A reconnected tab: its tunnel ends with the old terminal and starts at
+/// once on the new connection, on the same port, although it was in use.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_starts_again_on_its_port_after_a_reconnect() {
+    use app_core::{TunnelKind, TunnelSpec, Tunnels};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Some(r) = rig() else { return };
+    let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote_port = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = echo.accept().await {
+            tokio::spawn(async move {
+                let (mut rd, mut wr) = s.split();
+                let _ = tokio::io::copy(&mut rd, &mut wr).await;
+            });
+        }
+    });
+    let tunnels = Tunnels::default();
+    let mut local_port = 0;
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        let session = trusted_connection(&r).await;
+        let (sink, _c) = collector();
+        let size = TerminalSize::new(80, 24).unwrap();
+        let term = r.hub.open_ssh(session, size, sink).await.unwrap();
+        for old in tunnels.list(None) {
+            assert_eq!(tunnels.stop_for_terminal(old.terminal_id), 1);
+        }
+        let kind = TunnelKind::Local {
+            remote_host: "127.0.0.1".into(),
+            remote_port,
+        };
+        let spec = TunnelSpec {
+            kind,
+            local_port,
+            allow_remote_clients: false,
+        };
+        let info = tunnels.start(&r.hub, term, spec).await.unwrap();
+        let addr: std::net::SocketAddr = info.local_address.parse().unwrap();
+        assert!(local_port == 0 || local_port == addr.port());
+        local_port = addr.port();
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(b"again").await.unwrap();
+        let mut buf = [0u8; 5];
+        c.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"again");
+        clients.push(c);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

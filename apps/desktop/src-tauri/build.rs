@@ -125,6 +125,7 @@ fn main() {
             "shared_sources_list",
             "shared_source_add_url",
             "shared_source_add_file",
+            "shared_source_allow",
             "shared_source_remove",
             "shared_sync",
             "folder_icons_list",

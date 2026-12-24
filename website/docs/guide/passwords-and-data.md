@@ -43,6 +43,13 @@ covers sessions, shared credentials and the proxy.
   question (**Not now**) and servers ask for their passwords as if none were
   saved.
 - **Lock now** forgets the key until you unlock again.
+- If the system keychain refuses to update a saved password while you set the
+  master password, Termalith says so. That password stays usable but is not
+  encrypted yet; Termalith tries again each time you unlock. **Settings →
+  Security** and the [diagnostic report](troubleshooting.md#diagnostic-report)
+  say how many are left. On macOS, with a master password set before version
+  1.0, only shared credentials are checked: turn it off and on once to check
+  the others too.
 - A forgotten master password cannot be recovered. **Forgot the master
   password?** deletes the saved passwords so you can start over; your
   sessions and shared credentials are kept, without passwords.
@@ -106,8 +113,9 @@ portable copy.
 
 **After an update:** before a new version changes the database's layout,
 Termalith copies the old database next to it as `termalith.db.v<N>.bak` (N
-is the old layout number) and keeps the newest three. If an update ever
-loses sessions:
+is the old layout number) and keeps the newest three. An older version does
+not open a changed database ([What stays compatible](../compatibility.md)).
+If an update ever loses sessions:
 
 1. Quit Termalith and copy the data folder somewhere safe.
 2. In the data folder, delete `termalith.db`, and `termalith.db-wal` and

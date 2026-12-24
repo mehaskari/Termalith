@@ -209,6 +209,12 @@ export function MasterPasswordSettings({
             ? "Portable mode: set a master password to save passwords on this drive. It cannot be recovered if forgotten."
             : "Optional: protect saved passwords with a password Termalith asks for at startup. It cannot be recovered if forgotten."}
       </p>
+      {status.protected && !status.locked && status.unsealed > 0 && (
+        <p className="pane-warning">
+          {status.unsealed === 1 ? "One saved password" : `${status.unsealed} saved passwords`} could not be encrypted
+          yet. Termalith tries again at the next unlock.
+        </p>
+      )}
       {mode === "idle" && (
         <div className="pane-actions" ref={actions}>
           {!status.protected && (

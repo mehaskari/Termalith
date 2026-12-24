@@ -147,7 +147,7 @@ export function TerminalPaneHeader(props: {
           <span className="segmented" role="group" aria-label="Side panel">
           <button
             type="button"
-            aria-pressed={!!t.snippetsOpen}
+            aria-pressed={!idle && !!t.snippetsOpen}
             disabled={idle}
             onClick={() => props.onTogglePanel("snippets")}
           >
@@ -158,7 +158,7 @@ export function TerminalPaneHeader(props: {
             <>
               <button
                 type="button"
-                aria-pressed={!!t.tunnelsOpen}
+                aria-pressed={!idle && !!t.tunnelsOpen}
                 disabled={idle}
                 onClick={() => props.onTogglePanel("tunnels")}
               >
@@ -167,7 +167,7 @@ export function TerminalPaneHeader(props: {
               </button>
               <button
                 type="button"
-                aria-pressed={!!t.filesOpen}
+                aria-pressed={!idle && !!t.filesOpen}
                 disabled={idle}
                 onClick={() => props.onTogglePanel("files")}
               >

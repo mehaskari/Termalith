@@ -172,6 +172,16 @@ pub async fn shared_source_add_file(
     )?))
 }
 
+/// The user's answer about a source's sensitive settings.
+#[tauri::command]
+pub fn shared_source_allow(
+    state: State<'_, AppState>,
+    id: String,
+    allow: bool,
+) -> Result<(), IpcError> {
+    Ok(state.connector.sessions.allow_shared_source(&id, allow)?)
+}
+
 #[tauri::command]
 pub async fn shared_source_remove(state: State<'_, AppState>, id: String) -> Result<(), IpcError> {
     Ok(state.connector.remove_shared_source(&id).await?)

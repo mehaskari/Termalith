@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+- **Security: shared session files ask before they get more than a login.** A
+  command after login, SSH agent forwarding, X11 forwarding and old SSH
+  algorithms from a shared file stay off until you allow them, once per file.
+  This also applies to files you already use: Termalith turns these settings
+  off and asks at the next start.
+- **Security: revoked host keys are refused.** A key marked `@revoked` in
+  `~/.ssh/known_hosts` is never accepted, for jump hosts too.
+- **Security: master password.** If the system keychain refuses to update a
+  password while you set a master password, Termalith shows it and tries
+  again at every unlock. If you set yours with an older version on macOS,
+  only shared credentials are checked at unlock, as macOS may ask about each
+  password it reads: turn the master password off and on once to check all.
+- **Security: file servers.** A client that stops reading or answering no
+  longer keeps its place: HTTP ends it after five minutes, TFTP after two.
+- **Fixed: S3 transfers longer than a minute failed.** Large files, and
+  uploads on slow lines, were cut off after 60 seconds. Only a silent server
+  ends a transfer now, and it is tried again from where it stopped. Uploads
+  above 78 GB work too.
+- **Fixed: embedded RDP could freeze the whole app** while the remote desktop
+  was being resized. The changed part of the screen is also sent more
+  precisely, and embedded VNC redraws the full screen much faster.
+- **Fixed: trying a cancelled download again could replace another file**
+  that had taken its name meanwhile.
+- **Fixed: FTP.** A broken connection keeps the downloaded part, servers with
+  an IPv6 address work, files whose owner or group has a space in its name
+  are listed, and copying a folder stops with a message instead of leaving
+  out files it cannot read.
+- **Fixed: network tools.** The LAN scan no longer misses computers on macOS,
+  ping and traceroute show all their output on Windows in any language and
+  open no console window, and a bandwidth test ends when the network is lost.
+- **Fixed:** with broadcast on, automatic replies, mouse clicks and scrolling
+  in one terminal are no longer typed into the others, and macros no longer
+  record them.
+- **Settings from another version:** one unreadable setting no longer resets
+  all of them, and if the saved proxy cannot be read, Termalith says so
+  instead of connecting without it.
+- **Data and session files from a newer version** are left untouched or
+  refused with a clear reason. A key path from another system no longer
+  refuses the whole file. [What stays compatible](compatibility.md) lists
+  what you can rely on from 1.0 on.
+- **Improved:** a session in a shared file that cannot be used keeps its last
+  state and saved password, and Settings says what is wrong.
+- **Improved:** the window no longer freezes while Termalith looks for serial
+  ports and remote desktop clients.
+- **Improved:** a reconnected tab keeps its name, starts its tunnels again on
+  the same ports and opens its side panel and split panes again.
+- **Improved:** after importing `~/.ssh/config`, Termalith lists the settings
+  it did not take over.
+- **Fixed:** the server monitor keeps going after a slow answer, the mouse
+  works in older terminal programs such as `mc`, and VNC keys no longer stick
+  when Shift is released first.
+
 ## 0.8.2 (2026-12-23)
 
 - **Security: the master password now covers shared credentials.** In 0.8.0

@@ -37,6 +37,11 @@ If a server's key **changes**, Termalith refuses to connect and shows both
 fingerprints. Only after the server's administrator confirms the change, use
 **Remove recorded key…** and connect again.
 
+A key that a line in `~/.ssh/known_hosts` marks as `@revoked` for a server
+is always refused, for jump hosts too, even if you trusted it in Termalith
+before. There is no way to accept it: ask the server's administrator for a
+new host key. `@cert-authority` lines are not used.
+
 ## Old switches and routers
 
 Older network devices often know only algorithms that modern SSH no longer
@@ -96,6 +101,9 @@ and font**:
   when Termalith quits. Windows Firewall may ask once whether the X server
   may accept connections. An X server you started yourself (e.g. X410) is
   used as it is. The SSH server receives only a random substitute cookie.
+  Forwarding works like `ssh -Y` (trusted): programs on the server, and
+  anyone with root there, can see the other windows on that X server and what
+  you type in them, so turn it on only for servers you trust.
 - **Files only (SFTP, no terminal):** connecting opens the file browser
   directly.
 - **Allow old SSH algorithms:** for old switches and routers, see
@@ -109,6 +117,10 @@ If a connection drops (not when you type `exit`), the tab shows *Connection
 lost. Reconnecting in 5 s…* with **Cancel**. Turn it off in
 [Settings](settings.md#connections) with *Reconnect automatically*. If a tab
 looks connected but hangs, right-click it and choose **Reconnect**.
+
+A reconnected tab opens its side panel (Snippets, Tunnels or Files) and its
+split panes again, and its tunnels start again on the same ports. The panes
+get new shells, and the Files panel starts in its first folder again.
 
 ## Tunnels
 

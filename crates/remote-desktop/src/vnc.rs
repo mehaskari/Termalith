@@ -179,7 +179,7 @@ pub fn start(
         .build()
         .map_err(|e| failed("runtime", e))?;
     let client = runtime.block_on(connect(p))?;
-    let (tx, rx) = std::sync::mpsc::sync_channel(256);
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("vnc-session".into())
         .spawn(move || {
@@ -320,7 +320,10 @@ async fn run(
     let mut in_flight = 0usize;
     let (mut px, mut py, mut buttons) = (0u16, 0u16, 0u8);
     let mut pressed: HashSet<u32> = HashSet::new();
+    // Characters typed as such (not by scan code) and still held.
+    let mut typed: HashSet<u32> = HashSet::new();
     let mut last_refresh = tokio::time::Instant::now();
+    let mut waited: Option<VncEvent> = None;
     let input = |ev: X11Event| {
         let c = client.clone();
         async move {
@@ -375,13 +378,24 @@ async fn run(
                             ViewerInput::Unicode { ch, down } => {
                                 let k = char_keysym(ch);
                                 if down {
+                                    typed.insert(k);
                                     pressed.insert(k);
-                                } else {
+                                } else if typed.remove(&k) {
                                     pressed.remove(&k);
+                                } else {
+                                    // Shift went up first, so the key now
+                                    // gives another character: release what
+                                    // it pressed.
+                                    for k in typed.drain() {
+                                        pressed.remove(&k);
+                                        input(X11Event::KeyEvent((k, false).into())).await?;
+                                    }
+                                    continue;
                                 }
                                 input(X11Event::KeyEvent((k, down).into())).await?;
                             }
                             ViewerInput::ReleaseAll => {
+                                typed.clear();
                                 for k in pressed.drain() {
                                     input(X11Event::KeyEvent((k, false).into())).await?;
                                 }
@@ -410,11 +424,13 @@ async fn run(
             }
         }
         let mut got = false;
-        while let Some(ev) = client
-            .poll_event()
-            .await
-            .map_err(|e| format!("connection lost: {e}"))?
-        {
+        while let Some(ev) = match waited.take() {
+            Some(ev) => Some(ev),
+            None => client
+                .poll_event()
+                .await
+                .map_err(|e| format!("connection lost: {e}"))?,
+        } {
             got = true;
             debug(&format!("event: {}", event_name(&ev)));
             match ev {
@@ -486,7 +502,14 @@ async fn run(
             input(X11Event::Refresh).await?;
         }
         if !got {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            // The engine queues two events and then waits for us, on this
+            // same thread: take the next one as soon as it is there (a full
+            // redraw is hundreds of them). Input is looked at every 10 ms.
+            match tokio::time::timeout(Duration::from_millis(10), client.recv_event()).await {
+                Ok(Ok(ev)) => waited = Some(ev),
+                Ok(Err(e)) => return Err(format!("connection lost: {e}")),
+                Err(_) => {}
+            }
         }
     }
 }

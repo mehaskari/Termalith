@@ -696,12 +696,39 @@ impl SessionInput {
             validate_text("folder", f, 200)?;
         }
         if let AuthMethod::KeyFile { path } = &self.auth
-            && (path.as_os_str().is_empty() || !path.is_absolute())
+            && !absolute_somewhere(path)
         {
             return Err(AppError::invalid("key file", "must be an absolute path"));
         }
         Ok(())
     }
+}
+
+/// Whether `path` is absolute on this or another system: exported and shared
+/// session files move between Windows, macOS and Linux.
+fn absolute_somewhere(path: &Path) -> bool {
+    if path.is_absolute() {
+        return true;
+    }
+    let p = path.to_string_lossy();
+    let b = p.as_bytes();
+    let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b"\\/".contains(&b[2]);
+    drive || p.starts_with('/') || p.starts_with(r"\\")
+}
+
+/// The key file to log in with; an error when its path is from another
+/// system (it must not be looked up relative to some folder here).
+pub(crate) fn usable_key(path: &Path) -> Result<&Path, AppError> {
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    Err(AppError::invalid(
+        "key file",
+        format!(
+            "\"{}\" is a path from another system; choose the key on this computer in the session",
+            path.display()
+        ),
+    ))
 }
 
 /// Longest allowed ProxyJump chain.
@@ -724,6 +751,8 @@ impl SessionStore {
             std::fs::create_dir_all(dir).map_err(|e| AppError::Db(e.to_string()))?;
         }
         let mut conn = Connection::open(path)?;
+        // Before anything is written: WAL mode changes the file, too.
+        crate::migrations::refuse_newer(&conn)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // A copy of the old database first, in case a migration goes wrong.
         crate::migrations::backup_before_migration(&conn, path)?;
@@ -1466,6 +1495,38 @@ mod tests {
             (got.input.keepalive_seconds, got.input.direct),
             (Some(0), true)
         );
+    }
+
+    /// Also while the shared file cannot be read, so before any question.
+    #[test]
+    fn v30_database_loses_the_sensitive_settings_of_shared_sessions_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v30.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for m in &MIGRATIONS[..30] {
+                conn.execute_batch(m).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 30).unwrap();
+            conn.execute_batch(
+                "INSERT INTO shared_sources (id, label, location) VALUES ('src', 'Team', '/gone.json');
+                 INSERT INTO sessions (id, name, host, port, username, auth_kind, created_at, updated_at,
+                    startup_command, forward_agent, x11_forward, legacy_ssh, shared_source) VALUES
+                 ('ses-0123456789abcdef01234567', 'mine', 'h', 22, 'u', 'agent', 1, 1, 'uptime', 1, 1, 1, NULL),
+                 ('ses-0123456789abcdef01234568', 'theirs', 'h', 22, 'u', 'agent', 1, 1, 'uptime', 1, 1, 1, 'src');",
+            )
+            .unwrap();
+        }
+        let store = SessionStore::open(&path).unwrap();
+        for s in store.list().unwrap() {
+            let (mine, s) = (s.input.name == "mine", s.input);
+            assert_eq!(s.startup_command.is_some(), mine);
+            assert_eq!(
+                (s.forward_agent, s.x11_forward, s.legacy_ssh),
+                (mine, mine, mine)
+            );
+        }
+        assert_eq!(store.shared_sources().unwrap()[0].allowed, None);
     }
 
     #[test]

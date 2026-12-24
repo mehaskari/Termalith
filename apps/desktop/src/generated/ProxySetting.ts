@@ -3,6 +3,8 @@ import type { ProxyType } from "./ProxyType";
 
 /**
  * Proxy for outgoing SSH and Telnet connections (first hop only).
+ * An option this version does not know is refused, not dropped: it may be
+ * about how the login is protected.
  */
 export type ProxySetting = { kind: ProxyType, host: string, port: number, 
 /**

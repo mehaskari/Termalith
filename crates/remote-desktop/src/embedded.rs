@@ -607,6 +607,21 @@ fn connect_session(
     Ok((result, framed, clip))
 }
 
+/// Longest wait for the server while it changes the desktop's size.
+const REACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Adds an update to the changed area. The engine reports an empty
+/// rectangle (all zero) for frame markers and other updates without
+/// pixels; merging it would stretch every change to the top-left corner.
+fn grow(dirty: Option<(u16, u16, u16, u16)>, update: (u16, u16, u16, u16)) -> (u16, u16, u16, u16) {
+    const MARKER: (u16, u16, u16, u16) = (0, 0, 0, 0);
+    match dirty {
+        Some(area) if update == MARKER => area,
+        Some(MARKER) | None => update,
+        Some(area) => union(Some(area), update),
+    }
+}
+
 /// How one connection's session ended.
 enum Ended {
     Done,
@@ -623,7 +638,7 @@ pub fn start(
 ) -> Result<Viewer, DesktopError> {
     let (result, framed, clip) = connect_session(p)?;
     let login = Login::of(p);
-    let (tx, rx) = std::sync::mpsc::sync_channel(256);
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("rdp-session".into())
         .spawn(move || {
@@ -841,7 +856,7 @@ fn session(
                     framed.write_all(&f).map_err(|e| format!("write: {e}"))?
                 }
                 ActiveStageOutput::GraphicsUpdate(r) => {
-                    *dirty = Some(union(*dirty, (r.left, r.top, r.right, r.bottom)));
+                    *dirty = Some(grow(*dirty, (r.left, r.top, r.right, r.bottom)));
                 }
                 ActiveStageOutput::DeactivateAll => {
                     debug("server deactivated the session (reactivation follows)");
@@ -1070,6 +1085,8 @@ fn clip_send(
 
 /// Deactivation-Reactivation Sequence (after a resize): renegotiates the
 /// session and starts a framebuffer of the new size.
+///
+/// Ends after `REACTIVATION_TIMEOUT` if the server goes silent.
 fn reactivate(
     factory: &ironrdp_connector::connection_activation::ConnectionActivationFactory,
     framed: &mut Framed<Tls>,
@@ -1080,6 +1097,7 @@ fn reactivate(
     use ironrdp_connector::connection_activation::ConnectionActivationState;
     let mut seq = factory.create();
     let mut buf = ironrdp_pdu::WriteBuf::new();
+    let deadline = Instant::now() + REACTIVATION_TIMEOUT;
     loop {
         buf.clear();
         let written = match seq.next_pdu_hint() {
@@ -1091,7 +1109,12 @@ fn reactivate(
                             if matches!(
                                 e.kind(),
                                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                            ) => {}
+                            ) =>
+                        {
+                            if Instant::now() >= deadline {
+                                return Err("the server stopped answering after a resize".into());
+                            }
+                        }
                         Err(e) => return Err(format!("reactivation: {e}")),
                     }
                 };
@@ -1135,6 +1158,18 @@ fn reactivate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_markers_do_not_stretch_the_changed_area() {
+        let change = (900, 500, 910, 510);
+        assert_eq!(grow(None, change), change);
+        assert_eq!(grow(Some((0, 0, 0, 0)), change), change);
+        assert_eq!(grow(Some(change), (0, 0, 0, 0)), change);
+        assert_eq!(
+            grow(Some(change), (800, 505, 905, 520)),
+            (800, 500, 910, 520)
+        );
+    }
 
     #[test]
     fn device_scale_uses_the_values_windows_accepts() {

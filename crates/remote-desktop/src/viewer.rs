@@ -87,13 +87,15 @@ pub(crate) enum Control {
 /// Frames sent but not yet drawn; more changes are merged meanwhile.
 pub(crate) const MAX_FRAMES_IN_FLIGHT: usize = 2;
 
-/// Handle to a running session. Dropping it closes the session.
+/// Handle to a running session. Dropping it closes the session. Its calls
+/// come from the UI thread, so the queue has no limit: they never wait for
+/// a session that is busy (logging in again after a resize, for example).
 pub struct Viewer {
-    tx: std::sync::mpsc::SyncSender<Control>,
+    tx: std::sync::mpsc::Sender<Control>,
 }
 
 impl Viewer {
-    pub(crate) fn new(tx: std::sync::mpsc::SyncSender<Control>) -> Self {
+    pub(crate) fn new(tx: std::sync::mpsc::Sender<Control>) -> Self {
         Self { tx }
     }
 }
@@ -180,6 +182,18 @@ pub(crate) fn debug(protocol: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_session_never_blocks_the_viewer() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let viewer = Viewer::new(tx);
+        // Nobody reads: this test hangs if the queue is bounded.
+        for x in 0..5000 {
+            assert!(viewer.input(vec![ViewerInput::MouseMove { x, y: 0 }]));
+        }
+        drop(viewer);
+        assert_eq!(rx.iter().count(), 5001); // and the close request
+    }
 
     #[test]
     fn dirty_rectangles_merge() {

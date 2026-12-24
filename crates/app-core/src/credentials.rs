@@ -173,8 +173,17 @@ impl SessionStore {
 
     /// The secret-store references of every shared credential.
     pub(crate) fn shared_credential_refs(&self) -> Result<Vec<CredentialRef>, AppError> {
+        self.refs("SELECT credential_ref FROM credentials")
+    }
+
+    /// Those of shared credentials that never got a password.
+    pub(crate) fn credentials_without_password(&self) -> Result<Vec<CredentialRef>, AppError> {
+        self.refs("SELECT credential_ref FROM credentials WHERE has_password = 0")
+    }
+
+    fn refs(&self, sql: &str) -> Result<Vec<CredentialRef>, AppError> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT credential_ref FROM credentials")?;
+        let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         // An unreadable reference cannot name a secret.
         Ok(rows

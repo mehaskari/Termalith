@@ -26,6 +26,18 @@ pub enum SshError {
         known: Vec<String>,
     },
 
+    /// The server presented a key that a known_hosts file marks `@revoked`
+    /// for this host. There is no way to accept it.
+    #[error(
+        "the host key of {host}:{port} is revoked ({fingerprint}): a known_hosts file marks it \
+         @revoked, so whoever answers may not be your server. Ask the server's administrator"
+    )]
+    HostKeyRevoked {
+        host: String,
+        port: u16,
+        fingerprint: String,
+    },
+
     /// The server and Termalith share no algorithm of one kind. When
     /// `legacy_would_help`, the server offers only old algorithms that the
     /// user can allow for this connection (ADR-043).

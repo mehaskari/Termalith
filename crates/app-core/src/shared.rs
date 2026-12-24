@@ -7,16 +7,52 @@
 use std::path::PathBuf;
 
 use credential_store::CredentialRef;
-use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::AppError;
 use crate::folders::normalize_folder;
 use crate::sessions::{
-    Icon, MAX_JUMP_DEPTH, S3Options, SerialOptions, SessionId, SessionStore, appearance_json,
-    auth_columns, now, tags_json,
+    Icon, MAX_JUMP_DEPTH, S3Options, SerialOptions, SessionId, SessionInput, SessionStore,
+    appearance_json, auth_columns, now, tags_json,
 };
 use crate::settings::{MAX_IMPORT_BYTES, parse_export};
+
+/// How many sessions of a file use settings that give the server, or
+/// whoever can change the file, more than a login. They stay off until the
+/// user allows them once for the source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sensitive {
+    /// Run a command after login.
+    pub commands: usize,
+    /// Forward the SSH agent.
+    pub agent: usize,
+    /// Forward X11.
+    pub x11: usize,
+    /// Accept old SSH algorithms.
+    pub legacy: usize,
+}
+
+impl Sensitive {
+    fn count(&mut self, input: &SessionInput) {
+        self.commands += usize::from(input.startup_command.is_some());
+        self.agent += usize::from(input.forward_agent);
+        self.x11 += usize::from(input.x11_forward);
+        self.legacy += usize::from(input.legacy_ssh);
+    }
+}
+
+/// Turns the sensitive settings off in all sessions of a source, those the
+/// file no longer describes in a usable way included.
+fn turn_off(conn: &Connection, source: &str) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE sessions SET startup_command = NULL, forward_agent = 0,
+         x11_forward = 0, legacy_ssh = 0 WHERE shared_source = ?1",
+        [source],
+    )?;
+    Ok(())
+}
 
 /// Most shared sources.
 const MAX_SOURCES: usize = 10;
@@ -32,6 +68,10 @@ pub struct SharedSource {
     pub synced_at: Option<i64>,
     pub last_error: Option<String>,
     pub sessions: usize,
+    /// The user's answer about `sensitive`; `None`: not asked yet.
+    pub allowed: Option<bool>,
+    /// What the file asked for when it was last read.
+    pub sensitive: Sensitive,
 }
 
 /// Where a source is read from.
@@ -81,7 +121,8 @@ impl SessionStore {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT s.id, s.label, s.location, s.synced_at, s.last_error,
-                    (SELECT count(*) FROM sessions WHERE shared_source = s.id)
+                    (SELECT count(*) FROM sessions WHERE shared_source = s.id),
+                    s.allowed, s.sensitive
              FROM shared_sources s ORDER BY s.label COLLATE NOCASE",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -92,6 +133,11 @@ impl SessionStore {
                 synced_at: r.get(3)?,
                 last_error: r.get(4)?,
                 sessions: r.get::<_, i64>(5)? as usize,
+                allowed: r.get(6)?,
+                sensitive: r
+                    .get::<_, Option<String>>(7)?
+                    .and_then(|j| serde_json::from_str(&j).ok())
+                    .unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -128,16 +174,23 @@ impl SessionStore {
         Ok(creds)
     }
 
-    fn source(&self, id: &str) -> Result<(String, Location), AppError> {
-        self.conn()
-            .query_row(
-                "SELECT label, location FROM shared_sources WHERE id = ?1",
-                [id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?
-            .map(|(l, loc)| (l, Location::parse(&loc)))
-            .ok_or(AppError::NotFound)
+    /// Keeps the user's answer about a source's sensitive settings. "No"
+    /// turns them off at once; "yes" takes effect when the file is read next.
+    pub fn allow_shared_source(&self, id: &str, allow: bool) -> Result<(), AppError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE shared_sources SET allowed = ?2 WHERE id = ?1",
+            params![id, allow],
+        )?;
+        if n == 0 {
+            return Err(AppError::NotFound);
+        }
+        if !allow {
+            turn_off(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Replaces a source's sessions with the file's. Sessions keep their id
@@ -145,11 +198,22 @@ impl SessionStore {
     /// they would go to the same place: whoever can change the file must not
     /// be able to send a saved password to another server or in plain text.
     /// The secrets no session uses any more are returned for deletion.
+    ///
+    /// An entry that cannot be used does not hold up the others: its session
+    /// stays as it was, and the source's `last_error` says why.
     pub fn apply_shared(&self, id: &str, json: &str) -> Result<Applied, AppError> {
-        let (label, _) = self.source(id)?;
         let mut entries = parse_export(json)?;
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let (label, allowed) = tx
+            .query_row(
+                "SELECT label, allowed FROM shared_sources WHERE id = ?1",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<bool>>(1)?)),
+            )
+            .optional()?
+            .ok_or(AppError::NotFound)?;
+        let mut sensitive = Sensitive::default();
         let before = secrets_of(&tx, id)?;
         let existing: Vec<(String, String)> = {
             let mut stmt = tx.prepare("SELECT id, name FROM sessions WHERE shared_source = ?1")?;
@@ -161,26 +225,34 @@ impl SessionStore {
             .map(|(sid, _)| Ok((sid.clone(), route(&tx, sid)?)))
             .collect::<Result<Vec<_>, AppError>>()?;
         let mut kept: Vec<(String, String)> = Vec::new();
+        // In the file but not usable: their last good state stays.
+        let mut stale: Vec<(String, String)> = Vec::new();
+        let mut jumps: Vec<(String, String, String)> = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
         let t = now();
-        for (input, _) in &mut entries {
+        for (input, jump) in &mut entries {
             input.folder = Some(match input.folder.as_deref().map(normalize_folder) {
                 Some(Ok(f)) if !f.is_empty() => format!("{label}/{f}"),
                 _ => label.clone(),
             });
             input.jump_via = None;
             input.icon = input.icon.take().filter(|i: &Icon| i.validate().is_ok());
-            if input.validate().is_err()
-                || kept
-                    .iter()
-                    .any(|(_, n)| n.eq_ignore_ascii_case(&input.name))
-            {
+            if named(&kept, &input.name).is_some() {
+                problems.push(format!(
+                    "{}: more than one session has this name, only the first is used",
+                    input.name
+                ));
                 continue;
             }
+            let known = named(&existing, &input.name);
+            if let Err(e) = input.validate() {
+                problems.push(format!("{}: {e}", input.name));
+                stale.extend(known.cloned());
+                continue;
+            }
+            sensitive.count(input);
             let (kind, key) = auth_columns(&input.auth);
-            let sid = match existing
-                .iter()
-                .find(|(_, n)| n.eq_ignore_ascii_case(&input.name))
-            {
+            let sid = match known {
                 Some((sid, _)) => {
                     tx.execute(
                         "UPDATE sessions SET name = ?2, host = ?3, port = ?4, username = ?5, auth_kind = ?6,
@@ -222,28 +294,32 @@ impl SessionStore {
                     sid
                 }
             };
+            if let Some(jump) = jump {
+                jumps.push((sid.clone(), input.name.clone(), jump.clone()));
+            }
             kept.push((sid, input.name.clone()));
         }
         // Jump hosts by name, within the same file.
-        for (input, jump) in &entries {
-            let Some(jump) = jump else { continue };
-            let me = kept
-                .iter()
-                .find(|(_, n)| n.eq_ignore_ascii_case(&input.name));
-            let via = kept.iter().find(|(_, n)| n.eq_ignore_ascii_case(jump));
-            if let (Some((me, _)), Some((via, _))) = (me, via)
-                && me != via
-            {
-                tx.execute(
-                    "UPDATE sessions SET jump_session_id = ?2 WHERE id = ?1",
-                    params![me, via],
-                )?;
+        for (me, name, jump) in &jumps {
+            match named(&kept, jump).or_else(|| named(&stale, jump)) {
+                Some((via, _)) if via != me => {
+                    tx.execute(
+                        "UPDATE sessions SET jump_session_id = ?2 WHERE id = ?1",
+                        params![me, via],
+                    )?;
+                }
+                _ => problems.push(format!(
+                    "{name}: its jump host \"{jump}\" is not in the file, so it connects directly"
+                )),
             }
         }
         for (sid, _) in &existing {
-            if !kept.iter().any(|(k, _)| k == sid) {
+            if !kept.iter().chain(&stale).any(|(k, _)| k == sid) {
                 tx.execute("DELETE FROM sessions WHERE id = ?1", [sid])?;
             }
+        }
+        if allowed != Some(true) {
+            turn_off(&tx, id)?;
         }
         // The jump hosts count too: Telnet passwords can be read on each.
         for (sid, before) in &routes {
@@ -255,8 +331,13 @@ impl SessionStore {
             }
         }
         tx.execute(
-            "UPDATE shared_sources SET synced_at = ?2, last_error = NULL WHERE id = ?1",
-            params![id, t],
+"UPDATE shared_sources SET synced_at = ?2, last_error = ?3, sensitive = ?4 WHERE id = ?1",
+            params![
+                id,
+                t,
+                summary(&problems),
+                serde_json::to_string(&sensitive).ok()
+            ],
         )?;
         let after = secrets_of(&tx, id)?;
         tx.commit()?;
@@ -289,6 +370,22 @@ impl SessionStore {
                 (s.label, result)
             })
             .collect()
+    }
+}
+
+/// The `(id, name)` entry with this name (names ignore case).
+fn named<'a>(list: &'a [(String, String)], name: &str) -> Option<&'a (String, String)> {
+    list.iter().find(|(_, n)| n.eq_ignore_ascii_case(name))
+}
+
+/// The first few problems as one line; `None` without any.
+fn summary(problems: &[String]) -> Option<String> {
+    const SHOWN: usize = 3;
+    let first = problems.get(..SHOWN).unwrap_or(problems).join("; ");
+    match problems.len() {
+        0 => None,
+        n if n > SHOWN => Some(format!("{first}; and {} more", n - SHOWN)),
+        _ => Some(first),
     }
 }
 
@@ -472,6 +569,100 @@ mod tests {
             let changed = base.replace(from, to);
             assert_ne!(changed, base);
             assert!(!saved(&changed), "{to}");
+        }
+    }
+
+    #[test]
+    fn sensitive_settings_stay_off_until_the_source_is_allowed() {
+        let bold = WEB.replace(
+            r#""folder":"Prod"}"#,
+            r#""folder":"Prod","startupCommand":"uptime","forwardAgent":true,"x11Forward":true,"legacySsh":true}"#,
+        );
+        assert_ne!(bold, WEB);
+        let json = file(&format!("{bold},{JUMP}"));
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        let used = || {
+            let all = store.list().unwrap();
+            let s = all.into_iter().find(|s| s.input.name == "web-01").unwrap();
+            let on = [
+                s.input.startup_command.is_some(),
+                s.input.forward_agent,
+                s.input.x11_forward,
+                s.input.legacy_ssh,
+            ];
+            assert!(on.iter().all(|o| *o == on[0]), "{on:?}");
+            on[0]
+        };
+        let asks = Sensitive {
+            commands: 1,
+            agent: 1,
+            x11: 1,
+            legacy: 1,
+        };
+        let answer = || {
+            let s = store.shared_sources().unwrap().remove(0);
+            assert_eq!(s.sensitive, asks);
+            s.allowed
+        };
+        store.apply_shared(&src, &json).unwrap();
+        assert!(!used());
+        assert_eq!(answer(), None);
+        // Allowed once: kept when the file is read again.
+        store.allow_shared_source(&src, true).unwrap();
+        for _ in 0..2 {
+            store.apply_shared(&src, &json).unwrap();
+            assert!(used());
+        }
+        assert_eq!(answer(), Some(true));
+        // Taken back: off at once, and after the next reading.
+        store.allow_shared_source(&src, false).unwrap();
+        assert!(!used());
+        store.apply_shared(&src, &json).unwrap();
+        assert!(!used());
+        assert_eq!(answer(), Some(false));
+        assert!(store.allow_shared_source("none", true).is_err());
+        // The user's own sessions are not touched by an answer.
+        let mut own = store.list().unwrap().remove(0).input;
+        own.name = "mine".into();
+        own.folder = None;
+        own.jump_via = None;
+        own.forward_agent = true;
+        let own = store.create(&own).unwrap();
+        store.allow_shared_source(&src, false).unwrap();
+        let all = store.list().unwrap();
+        let mine = all.iter().find(|s| s.id == own.id).unwrap();
+        assert!(mine.input.forward_agent);
+    }
+
+    /// Its row stays as it was, except for what nobody allowed.
+    #[test]
+    fn an_entry_that_became_unusable_keeps_no_sensitive_settings() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        store.apply_shared(&src, &file(WEB)).unwrap();
+        let on = "UPDATE sessions SET startup_command = 'uptime', forward_agent = 1,
+                  x11_forward = 1, legacy_ssh = 1";
+        let broken = file(&WEB.replace(r#""port":22"#, r#""port":0"#));
+        for allowed in [None, Some(false), Some(true)] {
+            store.conn().execute(on, []).unwrap();
+            store
+                .conn()
+                .execute("UPDATE shared_sources SET allowed = ?1", [allowed])
+                .unwrap();
+            store.apply_shared(&src, &broken).unwrap();
+            let s = store.list().unwrap().remove(0).input;
+            assert!(store.shared_sources().unwrap()[0].last_error.is_some());
+            let kept = allowed == Some(true);
+            assert_eq!(s.startup_command.is_some(), kept);
+            assert_eq!(
+                (s.forward_agent, s.x11_forward, s.legacy_ssh),
+                (kept, kept, kept)
+            );
         }
     }
 

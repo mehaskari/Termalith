@@ -70,6 +70,7 @@ pub fn mosh_command(input: &SessionInput, mosh: &Path) -> Result<ShellSpec, AppE
     let mut ssh = vec!["ssh".to_owned(), "-p".to_owned(), input.port.to_string()];
     if let AuthMethod::KeyFile { path } = &input.auth {
         ssh.push("-i".to_owned());
+        let path = crate::sessions::usable_key(path)?;
         ssh.push(ssh_word(&path.to_string_lossy())?);
     }
     let target = if input.username.is_empty() {

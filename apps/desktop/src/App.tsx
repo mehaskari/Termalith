@@ -20,6 +20,8 @@ import {
   type SessionRecord,
   appInfo,
   listFolders,
+  type SharedSource,
+  allowSharedSource,
   listSharedSources,
   syncShared,
   launchRequests,
@@ -75,7 +77,9 @@ import { focusFirstItem, menuKeyDown } from "./ui/menuKeys";
 import { ImportDialog } from "./ui/ImportDialog";
 import { PasswordDialog } from "./ui/PasswordDialog";
 import { SessionDialog } from "./ui/SessionDialog";
+import { SharedSettingsDialog, needsAnswer } from "./ui/SharedSettingsDialog";
 import { TunnelsPanel } from "./ui/TunnelsPanel";
+import { useTunnelsAcrossReconnects } from "./app/tunnels";
 import { FOLDER_REPORT_SETUP } from "./terminal/osc7";
 import { MacroRecorder } from "./terminal/macro";
 import { MacroSaveDialog } from "./ui/MacroSaveDialog";
@@ -155,8 +159,10 @@ export function App() {
   const canSave = (info?.secretsAvailable ?? false) && (!info?.portable || masterProtected);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [recent, setRecent] = useState<string[]>(() => readRecent());
-  const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, splitTab, closeSplit, closeTab, reconnectTab } =
-    useTabs();
+  const [notice, setNotice] = useState<string | null>(null);
+  const tunnels = useTunnelsAcrossReconnects(setNotice);
+  const { tabs, setTabs, tabsRef, active, setActive, addTab, renameTab, patchTab, tabConnected, splitTab, closeSplit, closeTab, reconnectTab } =
+    useTabs(tunnels.keep);
   const [sessionDialog, setSessionDialog] = useState<SessionDialogState | null>(null);
   const { passwordRequest, askPassword, answerPassword } = usePasswordPrompts();
   const { legacyRequest, askLegacy, answerLegacy } = useLegacyPrompts();
@@ -238,7 +244,6 @@ export function App() {
     }
   };
   const [renaming, setRenaming] = useState<number | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   /** macOS blocked a local connection; shown once until dismissed. */
   const [localNetworkHelp, setLocalNetworkHelp] = useState(false);
   const localNetworkDismissed = useRef(false);
@@ -422,6 +427,16 @@ export function App() {
     }
     // Nothing could be opened: the home screen shows.
   };
+  /** Shared files whose sensitive settings wait for a yes or no. */
+  const [sharedQuestions, setSharedQuestions] = useState<SharedSource[]>([]);
+  const sharedQuestion = sharedQuestions[0];
+  const answerShared = (source: SharedSource, allow: boolean | null) => {
+    setSharedQuestions((q) => q.filter((s) => s.id !== source.id));
+    if (allow === null) return;
+    allowSharedSource(source.id, allow)
+      .then(() => (allow ? syncShared() : undefined))
+      .then(refresh, (e) => setNotice(isIpcError(e) ? e.message : String(e)));
+  };
   const didOpenInitialTab = useRef(false);
   useEffect(() => {
     appInfo().then(setInfo, () => setInfo({ version: "?", secretsAvailable: false, agentAvailable: false }));
@@ -430,7 +445,13 @@ export function App() {
     // Shared session files are read again at every start.
     listSharedSources().then(
       (list) => {
-        if (list.length > 0) void syncShared().then(refresh, () => {});
+        if (list.length === 0) return;
+        void syncShared()
+          .then(() => {
+            refresh();
+            return listSharedSources();
+          })
+          .then((now) => setSharedQuestions(now.filter(needsAnswer)), () => {});
       },
       () => {},
     );
@@ -479,7 +500,7 @@ export function App() {
         else setNotice("Drop a folder to share it with the file servers.");
         return;
       }
-      if (!(tab?.filesOpen || tab?.kind === "files") || tab.terminalId === undefined)
+      if (!(tab?.filesOpen || tab?.kind === "files") || tab.terminalId === undefined || tab.ended)
         setNotice("To upload, open Files on a connected SSH tab and drop the files again.");
       else if (e.payload.length === 0)
         setNotice("Nothing to upload: only files and folders can be dropped (a folder may be too large to read).");
@@ -1048,7 +1069,8 @@ export function App() {
                       open={t.open}
                       active={t.key === active}
                       onReady={(id) => {
-                        patchTab(t.key, { terminalId: id, startup: undefined });
+                        tabConnected(t.key, id);
+                        void tunnels.restore(t.key, id);
                         if (t.startup) void writeTerminal(id, `${t.startup}\r`).catch(() => {});
                         if (settings.logSessions)
                           startLog(id, t.title).then(
@@ -1063,9 +1085,6 @@ export function App() {
                       onExited={(payload) =>
                         patchTab(t.key, {
                           ended: true,
-                          filesOpen: false,
-                          tunnelsOpen: false,
-                          snippetsOpen: false,
                           log: null,
                           // No exit status: the connection dropped, the shell did not exit.
                           reconnectAt:
@@ -1093,7 +1112,7 @@ export function App() {
                       }
                     />
                   </div>
-                  {t.splits.map((s) => (
+                  {t.terminalId !== undefined && t.splits.map((s) => (
                     <div key={s.key} className="pane-terminal split">
                       <button
                         type="button"
@@ -1104,21 +1123,35 @@ export function App() {
                       >
                         ×
                       </button>
-                      <TerminalView open={s.open} active={t.key === active} settings={settingsFor(t.sessionId)} theme={theme} />
+                      <TerminalView
+                        open={s.open}
+                        active={t.key === active}
+                        settings={settingsFor(t.sessionId)}
+                        theme={theme}
+                        focusOnOpen={!s.restored}
+                        onFailed={
+                          s.restored
+                            ? (e) => {
+                                closeSplit(t.key, s.key);
+                                setNotice(`${t.title}: a split pane could not be opened again: ${isIpcError(e) ? e.message : String(e)}`);
+                              }
+                            : undefined
+                        }
+                      />
                     </div>
                   ))}
                 </div>
-                {t.snippetsOpen && t.terminalId !== undefined && (
+                {t.snippetsOpen && t.terminalId !== undefined && !t.ended && (
                   <SnippetsPanel
                     terminalId={t.terminalId}
                     onClose={() => patchTab(t.key, { snippetsOpen: false })}
                     macrosVersion={macrosVersion}
                   />
                 )}
-                {t.tunnelsOpen && t.terminalId !== undefined && (
+                {t.tunnelsOpen && t.terminalId !== undefined && !t.ended && (
                   <TunnelsPanel terminalId={t.terminalId} onClose={() => patchTab(t.key, { tunnelsOpen: false })} />
                 )}
-                {t.filesOpen && t.terminalId !== undefined && (
+                {t.filesOpen && t.terminalId !== undefined && !t.ended && (
                   <FilesPanel
                     terminalId={t.terminalId}
                     dropped={t.key === active ? dropped : null}
@@ -1172,6 +1205,13 @@ export function App() {
       )}
       {userRequest && !passwordRequest && !legacyRequest && (
         <UserNameDialog key={userRequest.id} question={userRequest} onAnswer={answerUser} />
+      )}
+      {sharedQuestion && !passwordRequest && !legacyRequest && !userRequest && (
+        <SharedSettingsDialog
+          key={sharedQuestion.id}
+          source={sharedQuestion}
+          onAnswer={(allow) => answerShared(sharedQuestion, allow)}
+        />
       )}
       {legacyRequest && !passwordRequest && (
         <LegacyAlgorithmsDialog key={legacyRequest.id} question={legacyRequest} onAnswer={answerLegacy} />

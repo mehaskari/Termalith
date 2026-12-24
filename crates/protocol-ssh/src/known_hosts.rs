@@ -1,10 +1,12 @@
 //! Known-hosts storage in OpenSSH `known_hosts` format.
 
+use std::collections::HashSet;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use russh::keys::PublicKey;
 use russh::keys::known_hosts::{known_host_keys_path, learn_known_hosts_path};
+use russh::keys::{PublicKey, parse_public_key_base64};
 
 use crate::SshError;
 use crate::host_key::{HostKeyStatus, fingerprint};
@@ -12,6 +14,8 @@ use crate::host_key::{HostKeyStatus, fingerprint};
 pub trait KnownHostsStore: Send + Sync {
     /// All keys recorded for `host:port`, from every source.
     fn keys_for(&self, host: &str, port: u16) -> Result<Vec<PublicKey>, SshError>;
+    /// Whether any source marks `key` as `@revoked` for `host:port`.
+    fn is_revoked(&self, host: &str, port: u16, key: &PublicKey) -> Result<bool, SshError>;
     /// Record a key in the writable store.
     fn add(&self, host: &str, port: u16, key: &PublicKey) -> Result<(), SshError>;
     /// Remove every key recorded for `host:port` from the writable store.
@@ -19,6 +23,10 @@ pub trait KnownHostsStore: Send + Sync {
     fn remove(&self, host: &str, port: u16) -> Result<RemovedHostKeys, SshError>;
 
     fn status(&self, host: &str, port: u16, key: &PublicKey) -> Result<HostKeyStatus, SshError> {
+        // First: a revoked key may still be recorded as trusted as well.
+        if self.is_revoked(host, port, key)? {
+            return Ok(HostKeyStatus::Revoked);
+        }
         let known = self.keys_for(host, port)?;
         if known.iter().any(|k| k == key) {
             Ok(HostKeyStatus::Trusted)
@@ -85,9 +93,125 @@ fn read(path: &Path, host: &str, port: u16) -> Result<Vec<PublicKey>, SshError> 
     if !path.exists() {
         return Ok(Vec::new());
     }
+    // russh knows no markers and splits at spaces only: with a tab after
+    // `@cert-authority` it would take a CA's key for the host's own. Lines
+    // are counted its way, without comments.
+    let marked: HashSet<usize> = lines(path)?
+        .iter()
+        .filter(|l| !l.starts_with('#'))
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with('@'))
+        .map(|(i, _)| i + 1)
+        .collect();
     known_host_keys_path(host, port, path)
-        .map(|v| v.into_iter().map(|(_, k)| k).collect())
+        .map(|v| {
+            v.into_iter()
+                .filter(|(line, _)| !marked.contains(line))
+                .map(|(_, k)| k)
+                .collect()
+        })
         .map_err(|e| SshError::KnownHosts(e.to_string()))
+}
+
+/// The lines of a known_hosts file; none if it cannot be opened, as in
+/// OpenSSH.
+fn lines(path: &Path) -> Result<Vec<String>, SshError> {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Ok(Vec::new());
+    };
+    let mut content = Vec::new();
+    file.read_to_end(&mut content)
+        .map_err(|e| SshError::KnownHosts(e.to_string()))?;
+    Ok(content
+        .split(|b| *b == b'\n')
+        .map(|l| String::from_utf8_lossy(l).into_owned())
+        .collect())
+}
+
+/// The host field of a line that revokes `key`: `@revoked hosts type key`.
+fn revoked_hosts<'a>(line: &'a str, key: &PublicKey) -> Option<&'a str> {
+    let mut fields = line.split_whitespace();
+    if fields.next()? != "@revoked" {
+        return None;
+    }
+    let hosts = fields.next()?;
+    let revoked = parse_public_key_base64(fields.nth(1)?).ok()?;
+    // Not the whole key: that includes the comment.
+    (revoked.key_data() == key.key_data()).then_some(hosts)
+}
+
+/// OpenSSH's pattern list: `*` and `?` are wildcards, a matching `!pattern`
+/// rules the host out whatever else matches. Both sides in lower case.
+fn matches_patterns(host: &str, patterns: &str) -> bool {
+    let mut found = false;
+    for p in patterns.split(',') {
+        match p.strip_prefix('!') {
+            Some(p) if matches_wildcards(host.as_bytes(), p.as_bytes()) => return false,
+            Some(_) => {}
+            None => found |= matches_wildcards(host.as_bytes(), p.as_bytes()),
+        }
+    }
+    found
+}
+
+fn matches_wildcards(s: &[u8], pattern: &[u8]) -> bool {
+    let (mut i, mut p) = (0, 0);
+    // The last `*` and where the text it covers ends so far.
+    let mut star: Option<(usize, usize)> = None;
+    while i < s.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, i));
+                p += 1;
+            }
+            Some(c) if *c == b'?' || *c == s[i] => {
+                i += 1;
+                p += 1;
+            }
+            _ => {
+                let Some((at, covered)) = star else {
+                    return false;
+                };
+                star = Some((at, covered + 1));
+                (i, p) = (covered + 1, at + 1);
+            }
+        }
+    }
+    pattern[p..].iter().all(|c| *c == b'*')
+}
+
+impl FileKnownHosts {
+    /// Whether the hashed host field `hosts` (`|1|salt|hash`) is `host:port`.
+    /// Only russh can tell, and only from a file: it gets one with that line.
+    fn matches_hashed(
+        &self,
+        host: &str,
+        port: u16,
+        hosts: &str,
+        key: &PublicKey,
+    ) -> Result<bool, SshError> {
+        let io = |e: std::io::Error| SshError::KnownHosts(e.to_string());
+        let line = key
+            .to_openssh()
+            .map_err(|e| SshError::KnownHosts(e.to_string()))?;
+        let path = self
+            .path
+            .with_extension(format!("{:016x}.tmp", rand::random::<u64>()));
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(io)?;
+        let found = writeln!(file, "{hosts} {line}")
+            .map_err(io)
+            .and_then(|()| read(&path, host, port));
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        Ok(!found?.is_empty())
+    }
 }
 
 impl KnownHostsStore for FileKnownHosts {
@@ -97,6 +221,27 @@ impl KnownHostsStore for FileKnownHosts {
             keys.extend(read(p, host, port)?);
         }
         Ok(keys)
+    }
+
+    fn is_revoked(&self, host: &str, port: u16, key: &PublicKey) -> Result<bool, SshError> {
+        let host = host.to_ascii_lowercase();
+        let name = host_pattern(&host, port);
+        for path in std::iter::once(&self.path).chain(&self.read_only) {
+            for line in lines(path)? {
+                let Some(hosts) = revoked_hosts(&line, key) else {
+                    continue;
+                };
+                let revoked = if hosts.starts_with('|') {
+                    self.matches_hashed(&host, port, hosts, key)?
+                } else {
+                    matches_patterns(&name, &hosts.to_ascii_lowercase())
+                };
+                if revoked {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn add(&self, host: &str, port: u16, key: &PublicKey) -> Result<(), SshError> {
@@ -209,6 +354,152 @@ mod tests {
                 assert_eq!(known_fingerprints, vec![fingerprint(&recorded)]);
             }
             other => panic!("expected Changed, got {other:?}"),
+        }
+    }
+
+    /// `s` with the user's OpenSSH file (read only) holding `lines`.
+    fn with_user_file(lines: &str) -> (tempfile::TempDir, FileKnownHosts) {
+        let dir = tempfile::tempdir().unwrap();
+        let user_file = dir.path().join("user_known_hosts");
+        std::fs::write(&user_file, lines).unwrap();
+        let s = FileKnownHosts::new(dir.path().join("app").join("known_hosts"))
+            .with_read_only(user_file);
+        (dir, s)
+    }
+
+    fn line(k: &PublicKey) -> String {
+        k.to_openssh().unwrap()
+    }
+
+    #[test]
+    fn a_revoked_key_is_revoked_even_if_recorded() {
+        let (k, other) = (ed25519(), ed25519());
+        // A comment, tabs, spaces in front, Windows line ends, and a line
+        // that is no key: nothing hides the marker.
+        for revoked in [
+            format!("@revoked example.test {}\n", line(&k)),
+            format!("@revoked example.test {} old key of bob\n", line(&k)),
+            format!("@revoked\texample.test\t{}\r\n", line(&k)),
+            format!("  @revoked  a.test,Example.TEST  {}", line(&k)),
+            format!(
+                "@revoked example.test ssh-new AAAA\n# x\n\n@revoked example.test {}",
+                line(&k)
+            ),
+        ] {
+            let trusted = format!("example.test {}\n{revoked}", line(&k));
+            let (_d, s) = with_user_file(&trusted);
+            s.add("example.test", 22, &k).unwrap();
+            for host in ["example.test", "EXAMPLE.test"] {
+                assert_eq!(
+                    s.status(host, 22, &k).unwrap(),
+                    HostKeyStatus::Revoked,
+                    "{revoked:?}"
+                );
+            }
+            // Only this key, and only for this host and port.
+            assert!(!s.is_revoked("example.test", 22, &other).unwrap());
+            assert!(!s.is_revoked("example.test", 2222, &k).unwrap());
+            assert!(!s.is_revoked("other.test", 22, &k).unwrap());
+        }
+    }
+
+    #[test]
+    fn the_apps_own_file_can_revoke_too() {
+        let (_d, s) = store();
+        let k = ed25519();
+        std::fs::write(s.path(), format!("@revoked * {}\n", line(&k))).unwrap();
+        s.add("example.test", 22, &k).unwrap();
+        assert_eq!(
+            s.status("example.test", 22, &k).unwrap(),
+            HostKeyStatus::Revoked
+        );
+    }
+
+    #[test]
+    fn revoked_host_patterns_follow_openssh() {
+        let k = ed25519();
+        for (patterns, host, port, revoked) in [
+            ("*", "example.test", 22, true),
+            ("*", "example.test", 2222, true),
+            ("*.example.test", "a.example.test", 22, true),
+            ("*.example.test", "example.test", 22, false),
+            ("*.example.test", "a.example.test", 2222, false),
+            ("[*.example.test]:2222", "a.example.test", 2222, true),
+            ("[*.example.test]:2222", "a.example.test", 22, false),
+            ("[example.test]:*", "example.test", 2222, true),
+            ("192.0.2.?", "192.0.2.7", 22, true),
+            ("192.0.2.?", "192.0.2.17", 22, false),
+            ("a*b*c", "a-b-b-c", 22, true),
+            ("a*b*c", "a-b-b", 22, false),
+            ("*,!good.test", "good.test", 22, false),
+            ("!good.test,*", "good.test", 22, false),
+            ("*,!good.test", "bad.test", 22, true),
+            ("!good.test", "bad.test", 22, false),
+            ("::1", "::1", 22, true),
+            ("[::1]:2222", "::1", 2222, true),
+        ] {
+            let (_d, s) = with_user_file(&format!("@revoked {patterns} {}\n", line(&k)));
+            assert_eq!(
+                s.is_revoked(host, port, &k).unwrap(),
+                revoked,
+                "{patterns} {host}:{port}"
+            );
+        }
+    }
+
+    /// Written by `ssh-keygen -H` (OpenSSH 10): `example.test` and
+    /// `[example.test]:2222`.
+    const HASHED: &str = "|1|O3whjIDw1H8Oz+GIbwLL1Os8jBM=|/LZZK5ZS58xrZUZXkeFuZ3zX090=";
+    const HASHED_PORT: &str = "|1|Nx0cIinE1mnKNE9QLYZ2qy/IgkE=|iT1OpkqV71HH/jSyU1eKNKpV3vs=";
+
+    #[test]
+    fn hashed_revoked_hosts_match() {
+        let k = ed25519();
+        for (hashed, port, other_port) in [(HASHED, 22, 2222), (HASHED_PORT, 2222, 22)] {
+            let (dir, s) = with_user_file(&format!("@revoked {hashed} {}\n", line(&k)));
+            assert_eq!(
+                s.status("Example.test", port, &k).unwrap(),
+                HostKeyStatus::Revoked
+            );
+            assert!(!s.is_revoked("example.test", other_port, &k).unwrap());
+            assert!(!s.is_revoked("other.test", port, &k).unwrap());
+            // Nothing is left of the file the check needs.
+            let left = std::fs::read_dir(dir.path().join("app")).unwrap().count();
+            assert_eq!(left, 0);
+        }
+    }
+
+    /// If it cannot be told whether a key is revoked, it is not trusted.
+    #[test]
+    fn a_failing_check_is_an_error() {
+        let k = ed25519();
+        let (dir, s) = with_user_file(&format!("@revoked {HASHED} {}\n", line(&k)));
+        std::fs::write(dir.path().join("app"), b"in the way").unwrap();
+        assert!(s.status("example.test", 22, &k).is_err());
+    }
+
+    /// The key of a CA (or a revoked one) is not a key of the host.
+    #[test]
+    fn marked_lines_are_never_host_keys() {
+        let (ca, k) = (ed25519(), ed25519());
+        for marker in ["@cert-authority", "@revoked", "@new-marker"] {
+            for gap in [" ", "\t", " \t"] {
+                for front in ["", " ", "\t"] {
+                    let (_d, s) = with_user_file(&format!(
+                        "# comment\n{front}{marker}{gap}a.test,example.test {}\nb.test {}\n",
+                        line(&ca),
+                        line(&k)
+                    ));
+                    assert!(s.keys_for("example.test", 22).unwrap().is_empty());
+                    assert_eq!(s.keys_for("b.test", 22).unwrap(), vec![k.clone()]);
+                    let expected = if marker == "@revoked" {
+                        HostKeyStatus::Revoked
+                    } else {
+                        HostKeyStatus::Unknown
+                    };
+                    assert_eq!(s.status("example.test", 22, &ca).unwrap(), expected);
+                }
+            }
         }
     }
 

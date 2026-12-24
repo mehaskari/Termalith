@@ -30,6 +30,7 @@ import { type GpuUser, gpuPool } from "./gpuPool";
 import { type WebLink, followLink, webLink } from "./links";
 import { connectFailureLines, describeError, describeExit } from "./messages";
 import { pasteWarnings, revealHidden } from "./pasteCheck";
+import { onTerminalData } from "./typedInput";
 import { Dialog } from "../ui/Dialog";
 import { focusFirstItem, menuKeyDown } from "../ui/menuKeys";
 import { isMacPlatform } from "../ui/shortcuts";
@@ -47,12 +48,14 @@ interface Props {
   open: Opener;
   /** Visible tab: refit and focus when it becomes active. */
   active: boolean;
+  /** Takes the keyboard when it opens in the visible tab (default). */
+  focusOnOpen?: boolean;
   onReady?: (id: TerminalId) => void;
   onFailed?: (error: unknown) => void;
   /** The session ended; `payload.exit` is null when no exit status came
    * (for SSH: the connection was lost rather than the shell exiting). */
   onExited?: (payload: ExitPayload) => void;
-  /** Keyboard input typed into this terminal (used for broadcast). */
+  /** What the user typed or pasted into this terminal, without xterm's own replies (for broadcast and macros). */
   onInput?: (data: string) => void;
   settings?: Settings;
   theme?: ResolvedTheme;
@@ -121,6 +124,7 @@ function gpuUser(term: Terminal): GpuUser {
 export function TerminalView({
   open,
   active,
+  focusOnOpen = true,
   onReady,
   onFailed,
   onExited,
@@ -297,10 +301,17 @@ export function TerminalView({
     // position query ConPTY sends at startup) before the id is known is
     // queued, not dropped: on Windows the shell produces no output until
     // that reply arrives.
-    const onData = term.onData((data) => {
+    const onData = onTerminalData(term, (data, typed) => {
       if (exited || startFailed) return;
       void input.push(data);
-      callbacks.current.onInput?.(data);
+      if (typed) callbacks.current.onInput?.(data);
+    });
+
+    // Mouse reports in the encoding from before SGR (mc, old vim). Positions
+    // past column 95 are bytes above 127, which the text channel would
+    // change, so those are left out.
+    const onBinary = term.onBinary((data) => {
+      if (!exited && !startFailed && /^[\x00-\x7f]*$/.test(data)) void input.push(data);
     });
 
     let resizeFrame = 0;
@@ -329,6 +340,7 @@ export function TerminalView({
       host.removeEventListener("paste", onPaste, true);
       cancelAnimationFrame(resizeFrame);
       onData.dispose();
+      onBinary.dispose();
       onResize.dispose();
       if (id !== null && !terminalRef.current.moved) void closeTerminal(id).catch(() => {});
       highlighter.dispose();
@@ -481,8 +493,10 @@ export function TerminalView({
     return () => host.removeEventListener("contextmenu", onContext);
   }, [settings.rightClickPaste]);
 
+  const mayFocus = useRef(focusOnOpen);
   useEffect(() => {
     if (!active) {
+      mayFocus.current = true;
       setLinkHint(null);
       // Gives its place in the GPU pool up before the next tab asks for one.
       refitRef.current();
@@ -491,7 +505,7 @@ export function TerminalView({
     const frame = requestAnimationFrame(() => {
       refitRef.current();
       // Someone moving through the tab bar with the keyboard keeps focus there.
-      if (!document.activeElement?.closest('[role="tablist"]')) termRef.current?.focus();
+      if (mayFocus.current && !document.activeElement?.closest('[role="tablist"]')) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [active]);

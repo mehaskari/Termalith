@@ -38,7 +38,8 @@ With the setting on, RDP and VNC desktops open in a tab on every system:
   a Mac turn on *System Settings → General → Sharing → Screen Sharing → ⓘ
   → VNC viewers may control screen with password*.
 - Not supported yet: files on the clipboard, sound and drive sharing; VNC
-  desktops are scaled, not resized.
+  desktops are scaled, not resized, and larger than 3840 × 2160 pixels in
+  all they open only in your own client.
 
 ## In your own client
 

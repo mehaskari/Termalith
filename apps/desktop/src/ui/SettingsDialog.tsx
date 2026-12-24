@@ -398,11 +398,14 @@ export function SettingsDialog({
       return setError(problem.message);
     }
     const login = !!s.proxy?.username?.trim();
+    // Without a proxy before and after, one may be saved that this version
+    // cannot read: its password stays, like the proxy itself.
+    const loginRemoved = !login && !!(s.proxy ?? start.proxy);
     setBusy(true);
     try {
       // The password goes to the OS store first, so a failure keeps the dialog open.
       if (login && proxyPassword) await setProxyPassword(proxyPassword);
-      else if ((!login || forgetProxyPassword) && hasProxyPassword) await setProxyPassword(null);
+      else if ((loginRemoved || forgetProxyPassword) && hasProxyPassword) await setProxyPassword(null);
       setProxyPasswordInput("");
       await onSave(s);
     } catch (err) {

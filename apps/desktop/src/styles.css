@@ -2458,6 +2458,12 @@ button.recording {
 .shared-list button {
   margin-left: auto;
 }
+.shared-allow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-basis: 100%;
+}
 /* LAN scan results */
 .lan-hosts {
   width: 100%;

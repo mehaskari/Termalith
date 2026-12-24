@@ -10,7 +10,7 @@ use local_servers::ServerKind;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
 /// The folder shared when the user does not choose one: "Termalith Share"
@@ -50,14 +50,19 @@ fn set_chosen(state: &AppState, folder: Option<PathBuf>) {
 /// that was removed falls back to the default, so what is shown is what is
 /// shared.
 fn current(state: &AppState) -> Result<(PathBuf, bool), IpcError> {
-    match chosen(state) {
-        Some(dir) if dir.is_dir() => Ok((dir, false)),
-        Some(_) => {
-            set_chosen(state, None);
-            Ok((default_folder(state)?, true))
+    while let Some(dir) = chosen(state) {
+        if dir.is_dir() {
+            return Ok((dir, false));
         }
-        None => Ok((default_folder(state)?, true)),
+        // Looking can take long (a network folder): forget this one, not
+        // another one chosen meanwhile.
+        state
+            .server_folder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_if(|now| *now == dir);
     }
+    Ok((default_folder(state)?, true))
 }
 
 fn describe(state: &AppState) -> Result<SharedFolder, IpcError> {
@@ -68,7 +73,9 @@ fn describe(state: &AppState) -> Result<SharedFolder, IpcError> {
     })
 }
 
-/// The folder the next server will share.
+/// The folder the next server will share. Not async, like the two below:
+/// their answers must arrive in order, or the panel shows another folder
+/// than the one that is shared.
 #[tauri::command]
 pub fn server_folder(state: State<'_, AppState>) -> Result<SharedFolder, IpcError> {
     describe(&state)
@@ -192,7 +199,11 @@ pub async fn server_stop(state: State<'_, AppState>, id: u64) -> Result<bool, Ip
 /// Opens a folder in the file manager: a running server's folder by id, or
 /// the folder the next server shares. Paths come from the backend only.
 #[tauri::command]
-pub fn server_open_folder(state: State<'_, AppState>, id: Option<u64>) -> Result<(), IpcError> {
+pub async fn server_open_folder(app: AppHandle, id: Option<u64>) -> Result<(), IpcError> {
+    off_main_thread(move || open_folder(&app.state::<AppState>(), id)).await
+}
+
+fn open_folder(state: &AppState, id: Option<u64>) -> Result<(), IpcError> {
     let dir = match id {
         Some(id) => state
             .servers
@@ -201,7 +212,7 @@ pub fn server_open_folder(state: State<'_, AppState>, id: Option<u64>) -> Result
             .find(|s| s.info.id == id)
             .map(|s| PathBuf::from(s.info.folder))
             .ok_or_else(|| IpcError::coded("not_found", "that server is not running"))?,
-        None => current(&state)?.0,
+        None => current(state)?.0,
     };
     crate::links::open_with_system(dir.as_os_str())
         .map_err(|e| IpcError::coded("open_failed", format!("could not open the folder: {e}")))

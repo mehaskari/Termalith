@@ -6,7 +6,9 @@
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -16,7 +18,7 @@ use hyper::body::{Frame, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::io::ReaderStream;
@@ -44,12 +46,96 @@ struct Limits {
     request: Duration,
     /// Between two pieces of an upload.
     upload_stall: Duration,
+    /// While the system takes no more bytes of an answer.
+    send_stall: Duration,
 }
 
 const LIMITS: Limits = Limits {
     request: Duration::from_secs(30),
     upload_stall: Duration::from_secs(60),
+    // Much longer: Linux reports room only once about a third of its buffer
+    // (up to 4 MiB) is sent, which takes a slow link minutes.
+    send_stall: Duration::from_secs(5 * 60),
 };
+
+/// A connection whose writes fail once none succeeded for `limit`. A reader
+/// that stops would otherwise keep its connection for ever: hyper has no
+/// limit for this.
+struct SendLimit<S> {
+    stream: S,
+    limit: Duration,
+    /// Runs since the first write that had to wait.
+    blocked: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<S> SendLimit<S> {
+    fn new(stream: S, limit: Duration) -> Self {
+        Self {
+            stream,
+            limit,
+            blocked: None,
+        }
+    }
+
+    fn limited(
+        &mut self,
+        cx: &mut Context<'_>,
+        written: Poll<std::io::Result<usize>>,
+    ) -> Poll<std::io::Result<usize>> {
+        if written.is_ready() {
+            self.blocked = None;
+            return written;
+        }
+        let limit = self.limit;
+        self.blocked
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(limit)))
+            .as_mut()
+            .poll(cx)
+            .map(|()| Err(std::io::ErrorKind::TimedOut.into()))
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for SendLimit<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for SendLimit<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.limited(cx, written)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
+        self.limited(cx, written)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
 
 pub(crate) async fn serve(
     addr: SocketAddr,
@@ -99,6 +185,7 @@ async fn serve_with(
             let (shared, stop, token) = (Arc::clone(&shared), stop.clone(), token.clone());
             tokio::spawn(async move {
                 let _permit = permit;
+                let stream = SendLimit::new(stream, limits.send_stall);
                 let service = hyper::service::service_fn(move |req| {
                     let (shared, token) = (Arc::clone(&shared), token.clone());
                     async move {
@@ -621,19 +708,27 @@ mod tests {
     const SHORT: Limits = Limits {
         request: Duration::from_millis(300),
         upload_stall: Duration::from_millis(300),
+        send_stall: Duration::from_millis(300),
     };
 
     async fn short_server(root: &Path) -> (SocketAddr, CancellationToken) {
         server_with(root, SHORT).await
     }
 
-    async fn server_with(root: &Path, limits: Limits) -> (SocketAddr, CancellationToken) {
-        let shared = Arc::new(Shared {
+    fn shared(root: &Path) -> Arc<Shared> {
+        Arc::new(Shared {
             root: std::fs::canonicalize(root).unwrap(),
             allow_uploads: true,
             activity: Arc::new(|_| {}),
             logins: Default::default(),
-        });
+        })
+    }
+
+    async fn server_with(root: &Path, limits: Limits) -> (SocketAddr, CancellationToken) {
+        serving(shared(root), limits).await
+    }
+
+    async fn serving(shared: Arc<Shared>, limits: Limits) -> (SocketAddr, CancellationToken) {
         let stop = CancellationToken::new();
         let any = SocketAddr::from(([127, 0, 0, 1], 0));
         let (addr, _) = serve_with(any, shared, stop.clone(), None, limits)
@@ -688,17 +783,54 @@ mod tests {
         stop.cancel();
     }
 
+    /// A file of `size` zeros that takes no disk space.
+    fn sparse(dir: &Path, size: u64) {
+        let file = std::fs::File::create(dir.join("big.bin")).unwrap();
+        file.set_len(size).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_stops_gives_its_connection_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // More than the system's buffers take on both sides.
+        let size = 64 * 1024 * 1024;
+        sparse(dir.path(), size);
+        let shared = shared(dir.path());
+        let (addr, stop) = serving(Arc::clone(&shared), SHORT).await;
+        // The answer's task holds the share as long as the connection slot.
+        let idle = Arc::strong_count(&shared);
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"GET /big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let mut start = [0u8; 12];
+        tokio::io::AsyncReadExt::read_exact(&mut s, &mut start)
+            .await
+            .unwrap();
+        assert_eq!(&start, b"HTTP/1.1 200");
+        assert!(Arc::strong_count(&shared) > idle);
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while Arc::strong_count(&shared) > idle {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the server gives up on a reader that stopped");
+        stop.cancel();
+    }
+
     /// The limits are for silence: transfers may take much longer.
     #[tokio::test]
     async fn slow_transfers_are_not_cut_off() {
         let dir = tempfile::tempdir().unwrap();
-        let size = 20 * 1024 * 1024;
-        std::fs::write(dir.path().join("big.bin"), vec![b'x'; size]).unwrap();
+        let size = 40 * 1024 * 1024;
+        sparse(dir.path(), size as u64);
         // Far above the pauses below: a busy CI machine adds its own.
         let limit = Duration::from_millis(1500);
         let limits = Limits {
             request: limit,
             upload_stall: limit,
+            send_stall: limit * 3,
         };
         let (addr, stop) = server_with(dir.path(), limits).await;
         let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -710,13 +842,21 @@ mod tests {
             s.write_all(b"a").await.unwrap();
         }
         assert!(rest(&mut s).await.starts_with("HTTP/1.1 201"));
-        // A reader that pauses, longer than both limits.
+        // A reader that pauses longer than the limits for requests, then goes
+        // on slowly for longer than the one for sending.
         let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
         s.write_all(b"GET /big.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
         tokio::time::sleep(limit * 3 / 2).await;
-        assert!(rest(&mut s).await.len() > size);
+        let mut piece = vec![0u8; size / 10];
+        for _ in 0..9 {
+            tokio::io::AsyncReadExt::read_exact(&mut s, &mut piece)
+                .await
+                .unwrap();
+            tokio::time::sleep(limit / 3).await;
+        }
+        assert!(rest(&mut s).await.len() > size / 10);
         stop.cancel();
     }
 }

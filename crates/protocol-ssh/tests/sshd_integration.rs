@@ -208,6 +208,57 @@ async fn changed_host_key_is_refused_without_asking() {
     assert_eq!(kh.keys_for("127.0.0.1", s.port).unwrap(), vec![impostor]);
 }
 
+/// A store that trusts the server's key, next to a user file that revokes it
+/// for `hosts`.
+fn revoking(s: &TestSshd, name: &str, hosts: &str) -> Arc<FileKnownHosts> {
+    let user_file = s.path(&format!("{name}_user"));
+    std::fs::write(&user_file, format!("@revoked {hosts} {}", s.host_pub)).unwrap();
+    let kh = FileKnownHosts::new(s.path(name)).with_read_only(user_file);
+    for host in ["127.0.0.1", "localhost"] {
+        kh.add(host, s.port, &host_key(s)).unwrap();
+    }
+    Arc::new(kh)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_host_key_is_refused_without_asking() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    let hosts = format!("[127.0.0.1]:{}", s.port);
+    let decider = Fixed::new(HostKeyDecision::AcceptAndSave);
+    let kh = revoking(&s, "revoked", &hosts);
+    let r = SshSession::connect(&target(&s), &key_auth(&s), &opts(kh, decider.clone())).await;
+    match r.err().expect("must not connect") {
+        SshError::HostKeyRevoked { fingerprint, .. } => assert_eq!(fingerprint, fp(&host_key(&s))),
+        other => panic!("expected HostKeyRevoked, got {other:?}"),
+    }
+    assert_eq!(decider.calls(), 0);
+}
+
+/// Behind a jump host the target's key is checked the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_host_key_behind_a_jump_host_is_refused() {
+    let s = sshd_or_skip!(SshdConfig::default());
+    // The jump host is the one called "localhost": sshd on Windows may try
+    // ::1 for it, where the test server does not listen, and hang up.
+    let kh = revoking(&s, "revoked", &format!("[127.0.0.1]:{}", s.port));
+    let decider = Fixed::new(HostKeyDecision::AcceptAndSave);
+    let o = opts(kh, decider.clone());
+    let named = Target {
+        host: "localhost".into(),
+        ..target(&s)
+    };
+    let jump = SshSession::connect(&named, &key_auth(&s), &o)
+        .await
+        .expect("the jump host's name is not revoked");
+    let r = SshSession::connect_via(Arc::new(jump), &target(&s), &key_auth(&s), &o).await;
+    assert!(
+        matches!(r, Err(SshError::HostKeyRevoked { .. })),
+        "got {:?}",
+        r.err()
+    );
+    assert_eq!(decider.calls(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changed_host_key_of_other_algorithm_is_also_refused() {
     let s = sshd_or_skip!(SshdConfig::default()); // ed25519 host key
@@ -783,7 +834,24 @@ async fn a_lot_of_output_arrives_complete_and_before_the_exit_status() {
     let expected: String = (1..=30_000).map(|i| format!("{i}\n")).collect();
     // Without \r: a terminal on macOS now and then sends two.
     let out = String::from_utf8_lossy(&out).replace('\r', "");
-    assert!(out.contains(&expected), "output is not complete");
+    if !out.contains(&expected) {
+        // The numbers that do not follow the one before them say where.
+        let lines: Vec<&str> = out.lines().collect();
+        let breaks: Vec<_> = lines
+            .windows(2)
+            .filter(|w| match (w[0].parse::<u32>(), w[1].parse::<u32>()) {
+                (Ok(a), Ok(b)) => b != a + 1,
+                (a, b) => a.is_ok() || b.is_ok(),
+            })
+            .take(8)
+            .collect();
+        panic!(
+            "output is not complete: {} bytes, {} lines; breaks at {breaks:?}; ends with {:?}",
+            out.len(),
+            lines.len(),
+            lines.iter().rev().take(3).collect::<Vec<_>>()
+        );
+    }
     sess.disconnect().await.unwrap();
 }
 

@@ -7,7 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { App } from "../App";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
-import type { HostKeyAnswer, SessionInput, SessionRecord } from "../terminal/api";
+import type { HostKeyAnswer, SessionInput, SessionRecord, SharedSource } from "../terminal/api";
 import { withSessionDefaults } from "../ui/sessionList";
 import { MovedTerminal, movedTerminalId } from "../ui/MovedTerminal";
 import "../styles.css";
@@ -40,7 +40,7 @@ const remoteFiles: Record<string, Array<{ name: string; kind: string; size: numb
 };
 let nextTransfer = 1;
 // `?locked` starts with saved passwords locked (master password "master-pass").
-let mockMaster = new URLSearchParams(location.search).has("locked") ? { protected: true, locked: true } : { protected: false, locked: false };
+let mockMaster = new URLSearchParams(location.search).has("locked") ? { protected: true, locked: true, unsealed: 0 } : { protected: false, locked: false, unsealed: 0 };
 let mockMasterPassword = "master-pass";
 let mockRepaint: ((w: number, h: number) => void) | undefined;
 const mockMacros: { id: string; name: string; steps: { delayMs: number; data: string }[] }[] = [];
@@ -166,7 +166,10 @@ function legacyCheck(s: SessionRecord | undefined, legacy: unknown) {
 }
 
 const mockFolders = new Set<string>(["Lab/Switches"]);
-const mockShared: Array<{ id: string; label: string; location: string; syncedAt: number | null; lastError: string | null; sessions: number }> = [];
+const mockShared: SharedSource[] = [];
+// mock.html?shared starts with a shared file whose settings need a yes.
+if (new URLSearchParams(location.search).has("shared"))
+  mockShared.push({ id: "src0", label: "Team", location: "https://intranet.example/termalith-sessions.json", syncedAt: null, lastError: null, sessions: 1, allowed: null, sensitive: { commands: 2, agent: 1, x11: 0, legacy: 1 } });
 const mockFolderIcons = new Map<string, { name: string; color?: string | null }>([["Network", { name: "router", color: "#2f9e44" }]]);
 
 const desktops = new Map<number, Record<string, unknown>>();
@@ -220,7 +223,7 @@ mockIPC(
       case "ssh_config_preview":
         return [
           { alias: "prod-web", input: { name: "prod-web", host: "prod-web.example.com", port: 22, username: "deploy", auth: { kind: "agent" }, folder: "SSH config" }, warnings: [], jumpAlias: null },
-          { alias: "db", input: { name: "db", host: "10.0.0.9", port: 2222, username: "postgres", auth: { kind: "keyFile", path: "/Users/me/.ssh/id_db" }, folder: "SSH config" }, warnings: [], jumpAlias: null },
+          { alias: "db", input: { name: "db", host: "10.0.0.9", port: 2222, username: "postgres", auth: { kind: "keyFile", path: "/Users/me/.ssh/id_db" }, folder: "SSH config" }, warnings: ["localforward is not supported yet and was not imported"], jumpAlias: null },
           { alias: "bastion", input: { name: "bastion", host: "bastion.example.com", port: 22, username: "me", auth: { kind: "agent" }, folder: "SSH config" }, warnings: [], jumpAlias: null },
           { alias: "app-internal", input: { name: "app-internal", host: "10.1.1.5", port: 22, username: "me", auth: { kind: "agent" }, folder: "SSH config" }, warnings: [], jumpAlias: "bastion" },
         ];
@@ -230,7 +233,8 @@ mockIPC(
           seed({ name: alias, host: `${alias}.example.com`, port: 22, username: "me", auth: { kind: "agent" }, folder: "SSH config" });
           created.push(alias);
         }
-        return { created, skipped: [], unresolvedJumps: [] };
+        // Empty like the backend's: the dialog lists the warnings of the hosts above.
+        return { created, skipped: [], unresolvedJumps: [], notImported: [] };
       }
       case "transfer_history":
         return [
@@ -542,8 +546,13 @@ mockIPC(
       case "shared_source_add_url":
       case "shared_source_add_file": {
         const id = `src${mockShared.length + 1}`;
-        mockShared.push({ id, label: String(a.label), location: String(a.url ?? "/Volumes/Team/termalith-sessions.json"), syncedAt: null, lastError: null, sessions: 0 });
+        mockShared.push({ id, label: String(a.label), location: String(a.url ?? "/Volumes/Team/termalith-sessions.json"), syncedAt: null, lastError: null, sessions: 0, allowed: null, sensitive: { commands: 0, agent: 0, x11: 0, legacy: 0 } });
         return id;
+      }
+      case "shared_source_allow": {
+        const src = mockShared.find((x) => x.id === a.id);
+        if (src) src.allowed = Boolean(a.allow);
+        return null;
       }
       case "shared_source_remove": {
         const i = mockShared.findIndex((x) => x.id === a.id);
@@ -553,6 +562,7 @@ mockIPC(
       case "shared_sync":
         for (const src of mockShared) {
           src.sessions = 1;
+          src.sensitive = { commands: 2, agent: 1, x11: 0, legacy: 1 };
           src.syncedAt = Math.floor(Date.now() / 1000);
           if (![...sessions.values()].some((x) => x.name === `${src.label} jump`)) {
             seed({ name: `${src.label} jump`, host: "10.9.0.1", port: 22, username: "ops", auth: { kind: "agent" }, folder: src.label });
@@ -635,15 +645,15 @@ mockIPC(
       case "master_status":
         return mockMaster;
       case "master_enable":
-        mockMaster = { protected: true, locked: false };
+        mockMaster = { protected: true, locked: false, unsealed: 0 };
         mockMasterPassword = a.password as string;
         return null;
       case "master_unlock":
         if (a.password !== mockMasterPassword) throw { code: "wrong_master_password", message: "wrong master password" };
-        mockMaster = { protected: true, locked: false };
+        mockMaster = { protected: true, locked: false, unsealed: 0 };
         return null;
       case "master_lock":
-        if (mockMaster.protected) mockMaster = { protected: true, locked: true };
+        if (mockMaster.protected) mockMaster = { protected: true, locked: true, unsealed: 0 };
         return null;
       case "master_change":
         if (a.old !== mockMasterPassword) throw { code: "wrong_master_password", message: "wrong master password" };
@@ -651,10 +661,10 @@ mockIPC(
         return null;
       case "master_disable":
         if (a.password !== mockMasterPassword) throw { code: "wrong_master_password", message: "wrong master password" };
-        mockMaster = { protected: false, locked: false };
+        mockMaster = { protected: false, locked: false, unsealed: 0 };
         return null;
       case "master_reset":
-        mockMaster = { protected: false, locked: false };
+        mockMaster = { protected: false, locked: false, unsealed: 0 };
         for (const s of sessions.values()) s.hasSavedSecret = false;
         return null;
       case "macros_list":

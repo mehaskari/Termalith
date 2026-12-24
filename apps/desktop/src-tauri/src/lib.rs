@@ -30,6 +30,7 @@ use crate::crash::CrashState;
 use crate::state::AppState;
 
 pub fn run() {
+    network_tools::raise_open_file_limit();
     let app = tauri::Builder::default()
         .setup(|app| {
             let crash_dir = match portable::data_root() {
@@ -42,7 +43,22 @@ pub fn run() {
             ));
             crash::install_hook(reports.clone());
             app.manage(CrashState(reports));
-            let state = AppState::init(app.handle())?;
+            let state = match AppState::init(app.handle()) {
+                Ok(state) => state,
+                // Returning the error ends the app without a word: say why
+                // it does not start (e.g. data of a newer version).
+                Err(e) => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("Termalith cannot start")
+                        .set_description(e.to_string())
+                        .show();
+                    std::process::exit(1);
+                }
+            };
             let dropped = state.dropped.clone();
             app.manage(state);
             app.manage(quit::QuitGuard::default());
@@ -207,6 +223,7 @@ pub fn run() {
             sessions::shared_sources_list,
             sessions::shared_source_add_url,
             sessions::shared_source_add_file,
+            sessions::shared_source_allow,
             sessions::shared_source_remove,
             sessions::shared_sync,
             sessions::folder_icons_list,

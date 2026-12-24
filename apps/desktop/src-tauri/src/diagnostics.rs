@@ -3,13 +3,14 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::State;
+use tauri::{AppHandle, Manager};
 
 use crate::crash::CrashState;
-use crate::error::IpcError;
+use crate::error::{IpcError, off_main_thread};
 use crate::state::AppState;
 
-fn build(state: &AppState, crashes: &CrashState) -> Result<String, IpcError> {
+fn build(app: &AppHandle) -> Result<String, IpcError> {
+    let (state, crashes) = (app.state::<AppState>(), app.state::<CrashState>());
     let settings = state.connector.sessions.settings()?;
     let sessions = state.connector.sessions.list()?;
     let reports = crashes.0.pending();
@@ -35,23 +36,21 @@ fn build(state: &AppState, crashes: &CrashState) -> Result<String, IpcError> {
 
 /// The report text, for the preview and the clipboard.
 #[tauri::command]
-pub fn diagnostics_report(
-    state: State<'_, AppState>,
-    crashes: State<'_, CrashState>,
-) -> Result<String, IpcError> {
-    build(&state, &crashes)
+pub async fn diagnostics_report(app: AppHandle) -> Result<String, IpcError> {
+    off_main_thread(move || build(&app)).await
 }
 
 /// Saves a fresh report to the logs folder; returns the path.
 #[tauri::command]
-pub fn diagnostics_save(
-    state: State<'_, AppState>,
-    crashes: State<'_, CrashState>,
-) -> Result<String, IpcError> {
-    let text = build(&state, &crashes)?;
-    Ok(state
-        .logs
-        .save_text("diagnostics", &text)?
-        .to_string_lossy()
-        .into_owned())
+pub async fn diagnostics_save(app: AppHandle) -> Result<String, IpcError> {
+    off_main_thread(move || {
+        let text = build(&app)?;
+        Ok(app
+            .state::<AppState>()
+            .logs
+            .save_text("diagnostics", &text)?
+            .to_string_lossy()
+            .into_owned())
+    })
+    .await
 }

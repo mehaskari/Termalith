@@ -110,6 +110,8 @@ in a file browser tab.
   uploaded (large files in parts of 8 MiB or more), downloaded (and resumed), edited,
   renamed and deleted; folders cannot be renamed, and only empty folders
   can be deleted.
+- A folder that contains names with an empty part (`a//b`, made by some other
+  tools) cannot be listed.
 - S3 cannot use a jump host or the proxy. While a proxy is set in Settings,
   tick **Connect directly, without the proxy in Settings** in the session.
 

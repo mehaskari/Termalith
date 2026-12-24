@@ -48,6 +48,8 @@ in every 1.x version.
   state and saved password, and Settings says what is wrong.
 - **Improved:** the window no longer freezes while Termalith looks for serial
   ports and remote desktop clients.
+- **Improved:** in the session list, sessions and folders have icons of the
+  same size, in one column.
 - **Improved:** a reconnected tab keeps its name, starts its tunnels again on
   the same ports and opens its side panel and split panes again.
 - **Improved:** after importing `~/.ssh/config`, Termalith lists the settings

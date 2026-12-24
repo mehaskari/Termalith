@@ -1664,6 +1664,56 @@ async fn split_panes_share_one_connection() {
     assert!(r.hub.is_empty());
 }
 
+/// A reconnected tab: its tunnel ends with the old terminal and starts at
+/// once on the new connection, on the same port, although it was in use.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_starts_again_on_its_port_after_a_reconnect() {
+    use app_core::{TunnelKind, TunnelSpec, Tunnels};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Some(r) = rig() else { return };
+    let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote_port = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = echo.accept().await {
+            tokio::spawn(async move {
+                let (mut rd, mut wr) = s.split();
+                let _ = tokio::io::copy(&mut rd, &mut wr).await;
+            });
+        }
+    });
+    let tunnels = Tunnels::default();
+    let mut local_port = 0;
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        let session = trusted_connection(&r).await;
+        let (sink, _c) = collector();
+        let size = TerminalSize::new(80, 24).unwrap();
+        let term = r.hub.open_ssh(session, size, sink).await.unwrap();
+        for old in tunnels.list(None) {
+            assert_eq!(tunnels.stop_for_terminal(old.terminal_id), 1);
+        }
+        let kind = TunnelKind::Local {
+            remote_host: "127.0.0.1".into(),
+            remote_port,
+        };
+        let spec = TunnelSpec {
+            kind,
+            local_port,
+            allow_remote_clients: false,
+        };
+        let info = tunnels.start(&r.hub, term, spec).await.unwrap();
+        let addr: std::net::SocketAddr = info.local_address.parse().unwrap();
+        assert!(local_port == 0 || local_port == addr.port());
+        local_port = addr.port();
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(b"again").await.unwrap();
+        let mut buf = [0u8; 5];
+        c.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"again");
+        clients.push(c);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tunnels_on_a_terminal_connection() {
     use app_core::{TunnelKind, TunnelSpec, Tunnels};

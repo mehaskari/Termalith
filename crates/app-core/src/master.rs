@@ -204,19 +204,19 @@ impl MasterPassword {
         self.vault.unlock(key);
         // Protection is on from here even if one secret fails: others may
         // be sealed already, and need the key.
-        self.seal_plain(self.store.credential_refs()?).await
+        self.seal_plain(self.store.credential_refs()?, true).await
     }
 
-    /// Seals those of `refs` that are still plain, and records when none is
-    /// left.
-    async fn seal_plain(&self, refs: Vec<CredentialRef>) -> Result<(), AppError> {
+    /// Seals those of `refs` that are still plain. When they are `all` there
+    /// are, records that none is left.
+    async fn seal_plain(&self, refs: Vec<CredentialRef>, all: bool) -> Result<(), AppError> {
         let (store, vault) = (Arc::clone(&self.store), Arc::clone(&self.vault));
         blocking(move || {
             let missing = vault.seal_plain(&refs)?;
             // A secret that should be there may only be out of reach (no
             // credential store this time), so it is looked for again.
             let without = store.credentials_without_password()?;
-            if missing.iter().all(|r| without.contains(r)) {
+            if all && missing.iter().all(|r| without.contains(r)) {
                 store.set_all_sealed(true)?;
             }
             Ok(())
@@ -230,16 +230,18 @@ impl MasterPassword {
         // What is still plain. Not looked for at every unlock: macOS may ask
         // the user for each secret read. A failure must not keep the user
         // out; the status counts them.
-        let refs = match self.store.all_sealed() {
+        let sealed = self.store.all_sealed();
+        let all = !(cfg!(target_os = "macos") && matches!(sealed, Ok(None)));
+        let refs = match sealed {
             Ok(Some(true)) => return Ok(()),
             // Set by an older version: 0.8 left the shared credentials
             // plain. The rest it sealed, or said at once that it could not;
             // on macOS that is not worth a question for each password.
-            Ok(None) if cfg!(target_os = "macos") => self.store.shared_credential_refs(),
+            Ok(None) if !all => self.store.shared_credential_refs(),
             _ => self.store.credential_refs(),
         };
         if let Ok(refs) = refs {
-            let _ = self.seal_plain(refs).await;
+            let _ = self.seal_plain(refs, all).await;
         }
         Ok(())
     }
@@ -588,8 +590,9 @@ mod tests {
         assert_readable(&m, &saved);
     }
 
-    /// A record of an older version: shared credentials are looked at once;
-    /// on macOS the others are not, each could mean a question.
+    /// A record of an older version. On macOS only the shared credentials
+    /// are looked at, as each of the others could mean a question; so it is
+    /// not taken for "all sealed".
     #[tokio::test]
     async fn the_first_unlock_after_an_update_asks_little() {
         let (m, os, saved) = every_kind();
@@ -604,12 +607,14 @@ mod tests {
             )
             .unwrap();
         let reads = || os.reads.load(std::sync::atomic::Ordering::Relaxed);
-        for looked_at in [if cfg!(target_os = "macos") { 1 } else { 3 }, 0] {
+        let mac = cfg!(target_os = "macos");
+        for looked_at in if mac { [1, 1] } else { [3, 0] } {
             m.lock();
             let before = reads();
             m.unlock(pw(&master)).await.unwrap();
             assert_eq!(reads() - before, looked_at);
             assert!(os.is_sealed(&saved[2].0));
+            assert_eq!(m.store.all_sealed().unwrap(), (!mac).then_some(true));
         }
         assert_readable(&m, &saved);
     }

@@ -1497,6 +1497,38 @@ mod tests {
         );
     }
 
+    /// Also while the shared file cannot be read, so before any question.
+    #[test]
+    fn v30_database_loses_the_sensitive_settings_of_shared_sessions_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v30.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for m in &MIGRATIONS[..30] {
+                conn.execute_batch(m).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 30).unwrap();
+            conn.execute_batch(
+                "INSERT INTO shared_sources (id, label, location) VALUES ('src', 'Team', '/gone.json');
+                 INSERT INTO sessions (id, name, host, port, username, auth_kind, created_at, updated_at,
+                    startup_command, forward_agent, x11_forward, legacy_ssh, shared_source) VALUES
+                 ('ses-0123456789abcdef01234567', 'mine', 'h', 22, 'u', 'agent', 1, 1, 'uptime', 1, 1, 1, NULL),
+                 ('ses-0123456789abcdef01234568', 'theirs', 'h', 22, 'u', 'agent', 1, 1, 'uptime', 1, 1, 1, 'src');",
+            )
+            .unwrap();
+        }
+        let store = SessionStore::open(&path).unwrap();
+        for s in store.list().unwrap() {
+            let (mine, s) = (s.input.name == "mine", s.input);
+            assert_eq!(s.startup_command.is_some(), mine);
+            assert_eq!(
+                (s.forward_agent, s.x11_forward, s.legacy_ssh),
+                (mine, mine, mine)
+            );
+        }
+        assert_eq!(store.shared_sources().unwrap()[0].allowed, None);
+    }
+
     #[test]
     fn v27_database_allows_serial_sessions_and_keeps_data() {
         let dir = tempfile::tempdir().unwrap();

@@ -317,9 +317,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     // v30: manual order of sessions inside a folder (NULL: by name).
     "ALTER TABLE sessions ADD COLUMN position INTEGER;",
     // v31: whether a shared file may use its sensitive settings (NULL: not
-    // answered yet), and how many sessions in it have them (JSON).
+    // answered yet), and how many sessions in it have them (JSON). They are
+    // off until then, also while the file cannot be read.
     "ALTER TABLE shared_sources ADD COLUMN allowed INTEGER;
-     ALTER TABLE shared_sources ADD COLUMN sensitive TEXT;",
+     ALTER TABLE shared_sources ADD COLUMN sensitive TEXT;
+     UPDATE sessions SET startup_command = NULL, forward_agent = 0,
+        x11_forward = 0, legacy_ssh = 0 WHERE shared_source IS NOT NULL;",
 ];
 
 /// Backups kept next to the database, newest last.

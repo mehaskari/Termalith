@@ -47,7 +47,9 @@ covers sessions, shared credentials and the proxy.
   master password, Termalith says so. That password stays usable but is not
   encrypted yet; Termalith tries again each time you unlock. **Settings →
   Security** and the [diagnostic report](troubleshooting.md#diagnostic-report)
-  say how many are left.
+  say how many are left. On macOS, with a master password set before version
+  1.0, only shared credentials are checked: turn it off and on once to check
+  the others too.
 - A forgotten master password cannot be recovered. **Forgot the master
   password?** deletes the saved passwords so you can start over; your
   sessions and shared credentials are kept, without passwords.

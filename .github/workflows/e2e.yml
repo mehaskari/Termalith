@@ -4,7 +4,7 @@ name: End-to-end
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1/integration]
   workflow_dispatch:
 
 permissions:

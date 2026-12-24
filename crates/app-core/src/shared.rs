@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use credential_store::CredentialRef;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::AppError;
@@ -43,11 +43,15 @@ impl Sensitive {
     }
 }
 
-fn turn_off(input: &mut SessionInput) {
-    input.startup_command = None;
-    input.forward_agent = false;
-    input.x11_forward = false;
-    input.legacy_ssh = false;
+/// Turns the sensitive settings off in all sessions of a source, those the
+/// file no longer describes in a usable way included.
+fn turn_off(conn: &Connection, source: &str) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE sessions SET startup_command = NULL, forward_agent = 0,
+         x11_forward = 0, legacy_ssh = 0 WHERE shared_source = ?1",
+        [source],
+    )?;
+    Ok(())
 }
 
 /// Most shared sources.
@@ -183,11 +187,7 @@ impl SessionStore {
             return Err(AppError::NotFound);
         }
         if !allow {
-            tx.execute(
-                "UPDATE sessions SET startup_command = NULL, forward_agent = 0,
-                 x11_forward = 0, legacy_ssh = 0 WHERE shared_source = ?1",
-                [id],
-            )?;
+            turn_off(&tx, id)?;
         }
         tx.commit()?;
         Ok(())
@@ -251,9 +251,6 @@ impl SessionStore {
                 continue;
             }
             sensitive.count(input);
-            if allowed != Some(true) {
-                turn_off(input);
-            }
             let (kind, key) = auth_columns(&input.auth);
             let sid = match known {
                 Some((sid, _)) => {
@@ -320,6 +317,9 @@ impl SessionStore {
             if !kept.iter().chain(&stale).any(|(k, _)| k == sid) {
                 tx.execute("DELETE FROM sessions WHERE id = ?1", [sid])?;
             }
+        }
+        if allowed != Some(true) {
+            turn_off(&tx, id)?;
         }
         // The jump hosts count too: Telnet passwords can be read on each.
         for (sid, before) in &routes {
@@ -635,6 +635,35 @@ mod tests {
         let all = store.list().unwrap();
         let mine = all.iter().find(|s| s.id == own.id).unwrap();
         assert!(mine.input.forward_agent);
+    }
+
+    /// Its row stays as it was, except for what nobody allowed.
+    #[test]
+    fn an_entry_that_became_unusable_keeps_no_sensitive_settings() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let src = store
+            .add_shared_source("Team", Location::Https("https://example.com/s.json".into()))
+            .unwrap();
+        store.apply_shared(&src, &file(WEB)).unwrap();
+        let on = "UPDATE sessions SET startup_command = 'uptime', forward_agent = 1,
+                  x11_forward = 1, legacy_ssh = 1";
+        let broken = file(&WEB.replace(r#""port":22"#, r#""port":0"#));
+        for allowed in [None, Some(false), Some(true)] {
+            store.conn().execute(on, []).unwrap();
+            store
+                .conn()
+                .execute("UPDATE shared_sources SET allowed = ?1", [allowed])
+                .unwrap();
+            store.apply_shared(&src, &broken).unwrap();
+            let s = store.list().unwrap().remove(0).input;
+            assert!(store.shared_sources().unwrap()[0].last_error.is_some());
+            let kept = allowed == Some(true);
+            assert_eq!(s.startup_command.is_some(), kept);
+            assert_eq!(
+                (s.forward_agent, s.x11_forward, s.legacy_ssh),
+                (kept, kept, kept)
+            );
+        }
     }
 
     #[test]

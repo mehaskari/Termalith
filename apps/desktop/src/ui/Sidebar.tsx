@@ -256,10 +256,10 @@ const SessionRow = memo(function SessionRow({
       >
         {s.icon ? (
           <span className="session-icon-box" title={protocol.toUpperCase()}>
-            <SessionIconGlyph icon={s.icon} size={18} />
+            <SessionIconGlyph icon={s.icon} />
           </span>
         ) : (
-          <ProtocolBadge protocol={protocol} />
+          <ProtocolBadge protocol={protocol} size={16} />
         )}
         <span className="session-text">
           <span className="session-name">

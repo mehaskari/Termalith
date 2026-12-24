@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-24)
+
+The first version with a promise: [what stays compatible](compatibility.md)
+in every 1.x version.
 
 - **Security: shared session files ask before they get more than a login.** A
   command after login, SSH agent forwarding, X11 forwarding and old SSH
@@ -40,12 +43,13 @@
   instead of connecting without it.
 - **Data and session files from a newer version** are left untouched or
   refused with a clear reason. A key path from another system no longer
-  refuses the whole file. [What stays compatible](compatibility.md) lists
-  what you can rely on from 1.0 on.
+  refuses the whole file.
 - **Improved:** a session in a shared file that cannot be used keeps its last
   state and saved password, and Settings says what is wrong.
 - **Improved:** the window no longer freezes while Termalith looks for serial
   ports and remote desktop clients.
+- **Improved:** in the session list, sessions and folders have icons of the
+  same size, in one column.
 - **Improved:** a reconnected tab keeps its name, starts its tunnels again on
   the same ports and opens its side panel and split panes again.
 - **Improved:** after importing `~/.ssh/config`, Termalith lists the settings

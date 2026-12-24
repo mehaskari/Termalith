@@ -807,17 +807,19 @@ async fn interactive_shell_on_remote_pty() {
     sess.disconnect().await.unwrap();
 }
 
-/// Queued output is handed on together: nothing may get lost, change its
-/// place or come after the exit status.
+/// Queued output is handed on together: nothing may get lost or change its
+/// place. sshd reports the exit status as soon as the shell has ended, so the
+/// last output may follow it: a terminal is read until the channel closes.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_lot_of_output_arrives_complete_and_before_the_exit_status() {
+async fn a_lot_of_output_arrives_complete() {
     let s = sshd_or_skip!(SshdConfig::default());
     let sess = connect_trusted(&s).await;
     let mut shell = sess.open_shell(80, 24).await.unwrap();
     shell.write(b"seq 1 30000; exit 5\n").await.unwrap();
     let mut out = Vec::new();
-    let code = loop {
+    let mut code = None;
+    loop {
         match tokio::time::timeout(Duration::from_secs(30), shell.next_event())
             .await
             .expect("more output")
@@ -826,11 +828,11 @@ async fn a_lot_of_output_arrives_complete_and_before_the_exit_status() {
                 assert!(!data.is_empty() && data.len() < 128 * 1024);
                 out.extend_from_slice(&data);
             }
-            ShellEvent::Exited(code) => break code,
-            ShellEvent::Closed => panic!("closed without exit status"),
+            ShellEvent::Exited(status) => code = Some(status),
+            ShellEvent::Closed => break,
         }
-    };
-    assert_eq!(code, 5);
+    }
+    assert_eq!(code, Some(5));
     let expected: String = (1..=30_000).map(|i| format!("{i}\n")).collect();
     // Without \r: a terminal on macOS now and then sends two.
     let out = String::from_utf8_lossy(&out).replace('\r', "");

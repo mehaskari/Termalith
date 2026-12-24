@@ -238,17 +238,19 @@ async fn a_revoked_host_key_is_refused_without_asking() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_host_key_behind_a_jump_host_is_refused() {
     let s = sshd_or_skip!(SshdConfig::default());
-    let kh = revoking(&s, "revoked", &format!("[localhost]:{}", s.port));
+    // The jump host is the one called "localhost": sshd on Windows may try
+    // ::1 for it, where the test server does not listen, and hang up.
+    let kh = revoking(&s, "revoked", &format!("[127.0.0.1]:{}", s.port));
     let decider = Fixed::new(HostKeyDecision::AcceptAndSave);
     let o = opts(kh, decider.clone());
-    let jump = SshSession::connect(&target(&s), &key_auth(&s), &o)
-        .await
-        .expect("the jump host's name is not revoked");
-    let behind = Target {
+    let named = Target {
         host: "localhost".into(),
         ..target(&s)
     };
-    let r = SshSession::connect_via(Arc::new(jump), &behind, &key_auth(&s), &o).await;
+    let jump = SshSession::connect(&named, &key_auth(&s), &o)
+        .await
+        .expect("the jump host's name is not revoked");
+    let r = SshSession::connect_via(Arc::new(jump), &target(&s), &key_auth(&s), &o).await;
     assert!(
         matches!(r, Err(SshError::HostKeyRevoked { .. })),
         "got {:?}",
@@ -832,7 +834,24 @@ async fn a_lot_of_output_arrives_complete_and_before_the_exit_status() {
     let expected: String = (1..=30_000).map(|i| format!("{i}\n")).collect();
     // Without \r: a terminal on macOS now and then sends two.
     let out = String::from_utf8_lossy(&out).replace('\r', "");
-    assert!(out.contains(&expected), "output is not complete");
+    if !out.contains(&expected) {
+        // The numbers that do not follow the one before them say where.
+        let lines: Vec<&str> = out.lines().collect();
+        let breaks: Vec<_> = lines
+            .windows(2)
+            .filter(|w| match (w[0].parse::<u32>(), w[1].parse::<u32>()) {
+                (Ok(a), Ok(b)) => b != a + 1,
+                (a, b) => a.is_ok() || b.is_ok(),
+            })
+            .take(8)
+            .collect();
+        panic!(
+            "output is not complete: {} bytes, {} lines; breaks at {breaks:?}; ends with {:?}",
+            out.len(),
+            lines.len(),
+            lines.iter().rev().take(3).collect::<Vec<_>>()
+        );
+    }
     sess.disconnect().await.unwrap();
 }
 
